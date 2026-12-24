@@ -44,7 +44,9 @@ Goal: Narrow a raw shoot to keepers worth editing while catching focus traps,
 edge clutter, and redundant burst frames.
 
 - Load [references/curation-taste.md](./references/curation-taste.md) for the
-  multi-lens aesthetic rubric, defect boundaries, and tiering scale.
+  multi-lens aesthetic rubric, defect boundaries, and tiering scale. If a
+  `taste.md` profile exists (see **Persistent User Config** below), gently
+  weight shortlist priorities by its curation preferences.
 - Run `scripts/photo_meta.py scan` on large shoots first for a zero-image-token
   overview of EXIF settings, RAW/JPG pairs, burst groups, and scene clusters
   (also reusable for Stage 2a lighting/scene grouping).
@@ -76,7 +78,9 @@ specified a preset/style.
   plausible.
 - Load [references/reference-sources.md](./references/reference-sources.md) and
   search high-craft cinema, photography, and fine-art archives for **2-4
-  distinct, real (non-AI-slop) directions**.
+  distinct, real (non-AI-slop) directions**. If `taste.md` exists, filter out
+  its hard anti-patterns and anchor on matching genre preferences/golden
+  anchors—while keeping **1 exploratory direction** so suggestions stay fresh.
   - Include **film emulation / classic analog stocks** (e.g., Portra, Vision3,
     Kodachrome, Provia/Velvia, Tri-X/Double-X — verifiable on
     `lomography.com/films`) as a primary option alongside cinema and fine-art
@@ -91,12 +95,12 @@ specified a preset/style.
 
 ### 2b. Backend-Adaptive Execution
 
-- Check `.photo-darkroom.local.md` in the current photo workspace root and
-  **`## Local Environment`** at the bottom of this file **first**. If a primary
-  editor and directories are already recorded and accessible, skip environment
-  probing and reuse them directly (re-probe only if a path fails or the user
-  asks to switch tools).
-- If neither is configured, load
+- Check saved `env.md` first (see **Persistent User Config** below: project
+  override `<workspace>/.photo-darkroom/env.md` over global
+  `~/.config/photo-darkroom/env.md`). If a primary editor and directories are
+  already recorded and accessible, skip environment probing and reuse them
+  directly (re-probe only if a path fails or the user asks to switch tools).
+- If neither `env.md` is configured, load
   [references/tool-backends.md](./references/tool-backends.md) and probe in
   priority order:
   1. **Active image MCP tools** already connected in the current session.
@@ -109,12 +113,8 @@ specified a preset/style.
   3. **Open-source fallback**: if no pro photo software is available (or the
      user wants fully headless batch RAW developing), recommend Darktable
      (`darktable-mcp` or `darktable-cli`).
-  Once the user confirms which editor, film-emulation tool, and directories to
-  use, **persist those confirmed values**: write directly into
-  `## Local Environment` below when this skill is a standalone copy; if this
-  directory is symlinked/junctioned to a shared or Git-tracked skill repo, write
-  `.photo-darkroom.local.md` in the photo workspace root instead so the skill
-  repo stays clean.
+  Once the user confirms which editor, film-emulation tool, clutter tool, and
+  directories to use, **save them to `env.md` (never modify `SKILL.md`)**.
 - When a film look is selected, check for installed film presets, plugins, or
   LUTs first—or offer guided installation from the **SpektraFilm-first** ladder
   in [references/tool-backends.md](./references/tool-backends.md) (always get
@@ -146,7 +146,10 @@ Goal: Catch technical defects and aesthetic drift before final delivery.
   touch-ups (with normalized `0.0-1.0` coordinates if handing off a lossless
   master to Photoshop), iterate if requested, or finalize requested export
   formats (use `photo_kit.py deliver` for color-managed sRGB, GPS-stripped,
-  size-capped web/social exports) and tidy temporary previews.
+  size-capped web/social exports) and tidy temporary previews. When the user
+  gives clear taste feedback or approves a standout export, consult
+  [references/taste-profile.md](./references/taste-profile.md) and offer to
+  merge 1–2 concise rules or a golden anchor into `taste.md` (with approval).
 
 ## Optional Deterministic Helpers
 
@@ -171,15 +174,18 @@ Use `--help` on any subcommand for options. If Python or Pillow/numpy is
 unavailable, fall back cleanly to whatever native tools the environment
 provides.
 
-## Local Environment
+## Persistent User Config (Read-Only Skill)
 
-<!-- Standalone-copy config saved after first-run confirmation. If this skill is linked from a shared/Git repo, save to .photo-darkroom.local.md in the photo workspace root instead. -->
+**Never edit `SKILL.md`** for machine paths or personal taste—keeping it
+read-only avoids merge conflicts on upgrades. Store two files externally:
 
-- Primary editor / MCP: (unset)
-- Film emulation tool / presets dir: (unset)
-- Preferred photo workspace / export dirs: (unset)
-- Machine notes: (unset)
+- `env.md` — local editor/MCP, film/clutter tools & dirs ([references/tool-backends.md](./references/tool-backends.md)).
+- `taste.md` — anti-patterns, defaults, genre notes & anchors ([references/taste-profile.md](./references/taste-profile.md)).
 
-When neither `.photo-darkroom.local.md` nor these fields are set, run the
-environment probe in Stage 2b, confirm with the user, and save the confirmed
-values so future sessions reuse them automatically.
+- **Global tier:** `~/.config/photo-darkroom/` (`env.md`, `taste.md`)
+- **Project override:** `<workspace>/.photo-darkroom/` (`env.md`, `taste.md`)
+
+Load global first and overlay project-level entries. Save to
+`<workspace>/.photo-darkroom/` for project-scoped installs, or
+`~/.config/photo-darkroom/` for global installs (fall back to the workspace if
+`$HOME/.config/` is blocked by a sandbox).

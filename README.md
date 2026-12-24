@@ -15,12 +15,12 @@ agent supporting `SKILL.md`.
 - **High-agency, minimal constraints**: Trust frontier model judgment; enforce
   only the hard invariants where agents reliably fail (immutable originals,
   `1:1` sharpness checks, visual alignment before grading, pixel-level review).
-- **Local-tool first & persistent setup**: Probe and use what the photographer
-  already has (Lightroom Classic, Photoshop + `.xmp`, Capture One, or connected
-  MCPs) before falling back to open-source Darktable. After first-run
-  confirmation, the chosen editor, film tool, and working directories are saved
-  into `## Local Environment` (standalone copy) or `.photo-darkroom.local.md`
-  in the photo workspace root (linked Git repo) so future sessions skip setup.
+- **Local-tool first & upgrade-safe config**: Probe and use what the
+  photographer already has (Lightroom Classic, Photoshop + `.xmp`, Capture One,
+  or connected MCPs) before falling back to open-source Darktable. Confirmed
+  machine tools (`env.md`) and personal aesthetics (`taste.md`) are stored
+  **outside `SKILL.md`** using a two-tier layout so skill updates never
+  conflict.
 - **SpektraFilm-first film emulation**: Supports native Darktable `spektrafilm`
   modules, standalone headless CLIs (`spektrafilm-rs` / `spektrafilm-lut`), and
   zero-compile Photoshop/Lightroom `.cube` LUT & `.xmp` preset bridges
@@ -30,13 +30,14 @@ agent supporting `SKILL.md`.
 
 ```text
 photo-darkroom/
-├── SKILL.md                        # Core 3-stage orchestration, invariants & Local Environment
+├── SKILL.md                        # Read-only 3-stage orchestration & invariants
 ├── LICENSE                         # MIT License
 ├── .gitattributes                  # Enforces LF line endings across OSes
 ├── references/                     # Loaded on demand per stage
 │   ├── curation-taste.md           # Multi-lens aesthetic & culling rubric
 │   ├── reference-sources.md        # Curated cinema/photography/museum sites
-│   └── tool-backends.md            # PS/LrC/C1/Darktable & SpektraFilm playbooks
+│   ├── taste-profile.md            # External taste.md format, rules & template
+│   └── tool-backends.md            # PS/LrC/C1/Darktable, SpektraFilm & clutter removal
 └── scripts/
     ├── photo_meta.py               # Pure-stdlib EXIF scan, safe collect & XMP read/merge
     └── photo_kit.py                # Preview, 1:1 inspect, sheet/compare/grid & sRGB deliver
@@ -80,6 +81,23 @@ ln -s ~/projects/photo-darkroom ~/.gemini/config/skills/photo-darkroom
 ln -s ~/projects/photo-darkroom ~/.claude/skills/photo-darkroom
 ln -s ~/projects/photo-darkroom ~/.codex/skills/photo-darkroom
 ```
+
+## Persistent Config (`env.md` & `taste.md`)
+
+`SKILL.md` stays strictly read-only so `git pull` upgrades never collide with
+personal settings. Both files share the same two-tier layout:
+
+```text
+~/.config/photo-darkroom/     # Global user defaults (for global installs)
+├── env.md                    # Editor/MCP, film tool, clutter tool, default dirs
+└── taste.md                  # Personal anti-patterns, defaults, genre notes, anchors
+
+<workspace>/.photo-darkroom/  # Project-level install or client override
+├── env.md
+└── taste.md
+```
+
+Global settings load first; project-level files overlay them when present.
 
 ## Optional Helper Scripts
 

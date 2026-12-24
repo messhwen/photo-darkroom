@@ -6,9 +6,9 @@ servers—probe first, report clearly, and let the user choose.
 
 ## 1. Environment Probe Priority
 
-0. **Check saved local config first**: Read `.photo-darkroom.local.md` in the
-   current photo workspace root if present, otherwise read `## Local Environment`
-   in `SKILL.md`. If a primary editor, film tool, and directories are already
+0. **Check saved `env.md` first**: Load `~/.config/photo-darkroom/env.md`
+   (global) and overlay `<workspace>/.photo-darkroom/env.md` (project override)
+   when present. If a primary editor, film tool, and directories are already
    saved and valid, reuse them directly without re-probing. Only re-run the
    probe when both are unset, a saved path stops working, or the user asks to
    switch tools.
@@ -29,10 +29,24 @@ Run this lightweight check before starting Stage 2b on a new machine:
      below (or ask if they want to add an MCP).
    - No pro software installed (or user wants fully headless batch RAW grading)
      -> recommend installing free, cross-platform **Darktable** as fallback.
-   - Once the user confirms their preferred editor, film-emulation tool, and
-     working/export directories, persist them: write into `## Local Environment`
-     in `SKILL.md` for a standalone copy, or into `.photo-darkroom.local.md` in
-     the photo workspace root when the skill is linked from a shared/Git repo.
+   - Once the user confirms their preferred editor, film-emulation tool, clutter
+     removal tool, and working/export directories, save them to `env.md` (**never
+     edit `SKILL.md`**): write to `<workspace>/.photo-darkroom/env.md` for a
+     project-level skill install, or `~/.config/photo-darkroom/env.md` for a
+     global install (fall back to the workspace path if `$HOME/.config/` is
+     blocked by a sandbox).
+
+### `env.md` Template
+
+```markdown
+# Photo Darkroom — Local Environment
+
+- Primary editor / MCP: (unset)
+- Film emulation tool / presets dir: (unset)
+- Clutter removal tool: (unset)
+- Preferred photo workspace / export dirs: (unset)
+- Machine notes: (unset)
+```
 
 ## 2. Backend Playbooks
 
@@ -111,7 +125,7 @@ Most photographers do not have film packs pre-installed. Follow a 3-step loop:
 2. **Offer guided installation if missing**: Recommend the cleanest open-source
    option matching the user's editor below. Always get explicit user
    confirmation before downloading or installing anything, then record the
-   installed tool/directory in `SKILL.md`'s `## Local Environment`.
+   installed tool/directory in `env.md`.
 3. **Apply non-destructively & verify**: Check rendered pixels and compare
    honestly against clean digital grading (`AgX` / `Sigmoid`).
 
