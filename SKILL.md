@@ -122,6 +122,10 @@ specified a preset/style.
 - Lock framing first: straighten horizons/verticals and finalize crop before
   color grading (for tight geometry, `photo_kit.py sheet --mode grid` overlays
   a 10% normalized coordinate grid).
+- For minor/moderate clutter removal, follow the tiered strategy in
+  [references/tool-backends.md](./references/tool-backends.md) (in-editor spot
+  fix, or guided-install `IOPaint`/`LaMa` with feathered local compositing).
+  Always ask the user before attempting large-scale background reconstruction.
 - Translate the agreed reference into tonal structure, color separation, and
   texture—adapting to the shot's real light rather than blindly copying RGB
   values. Preserve non-destructive recipes/projects before exiting.

@@ -167,13 +167,39 @@ Most photographers do not have film packs pre-installed. Follow a 3-step loop:
   shadows, turns skies/clouds magenta, or muddies water hues, drop the preset
   for that frame and grade cleanly instead.
 
-## 4. Handoff to Pixel Retouching (RAW -> Photoshop)
+## 4. Clutter Removal & Pixel Retouching (Tiered Strategy)
 
-When global grading is done but an image needs complex object removal, sky/edge
-expansion, or skin retouching:
+Automated cleanup targets **small-to-moderate distractions only**. Whenever
+removal touches the primary subject boundary, requires large-scale background
+reconstruction/outpainting, or affects documentary authenticity, **ask the user
+to decide first** (keep authentic, re-crop, or retouch).
 
-- Export a lossless master (16-bit TIFF or PNG preferred) with framing and
-  global color already locked.
-- Provide a concise retouch checklist using **normalized image coordinates
-  (`x, y` in `0.0-1.0`)** so the photographer—or a Photoshop MCP—can execute
-  localized fixes without redoing color.
+1. **Tier 1 — Micro specks & clean-background spots** (sensor dust, isolated
+   specks on plain sky, water, or walls):
+   - Fix directly inside the active editor (Darktable `retouch`, Lightroom /
+     ACR Healing, or Photoshop Spot Healing).
+2. **Tier 2 — Small-to-moderate scene clutter** (stray passersby, trash bins,
+   wires, small signs — headless automated option):
+   - Check if offline **`IOPaint`** (`Sanster/IOPaint`) is installed first. If
+     missing, offer guided installation with explicit user confirmation
+     (`uv tool install iopaint` or `pip install iopaint`, using the **`lama`**
+     model — no silent heavy downloads).
+   - Locate clutter with `scripts/photo_kit.py sheet --mode grid` (10% coords),
+     generate a binary mask PNG (`white=remove`, `black=keep`), run:
+     ```bash
+     iopaint run --model=lama --image <img_path> --mask <mask_path> --output <out_dir>
+     ```
+   - **Pixel-preservation guardrail**: Composite **only the masked region with
+     a feathered edge** back onto the original/master image so untouched pixels
+     keep 100% of their original color depth, sharpness, and film grain. Verify
+     the seam via `scripts/photo_kit.py sheet --mode compare`.
+3. **Tier 3 — Complex / subject-adjacent retouching & large-scale reconstruction
+   (Human Decision + Photoshop Handoff)**:
+   - Confirm with the user before attempting any large-scale reconstruction or
+     generative expansion.
+   - Export a lossless master (16-bit TIFF or PNG preferred) with framing and
+     global color already locked.
+   - Provide a concise retouch checklist using **normalized image coordinates
+     (`x, y` in `0.0-1.0`)** so the photographer—using Photoshop's `Remove Tool`
+     / `Generative Fill` or a connected Photoshop MCP—can execute localized
+     finishing without redoing color.
