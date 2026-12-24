@@ -45,6 +45,9 @@ edge clutter, and redundant burst frames.
 
 - Load [references/curation-taste.md](./references/curation-taste.md) for the
   multi-lens aesthetic rubric, defect boundaries, and tiering scale.
+- Run `scripts/photo_meta.py scan` on large shoots first for a zero-image-token
+  overview of EXIF settings, RAW/JPG pairs, burst groups, and scene clusters
+  (also reusable for Stage 2a lighting/scene grouping).
 - If inputs are camera RAW files (`.NEF`, `.ARW`, `.CR2`, `.CR3`, `.RAF`,
   `.DNG`, `.ORF`, `.RW2`), extract embedded camera previews first (optional
   helper: `scripts/photo_kit.py preview`) so images can be viewed quickly.
@@ -53,10 +56,13 @@ edge clutter, and redundant burst frames.
   runtime supports parallel subagents, delegate bulk sheet scanning and `1:1`
   focus checks to read-only visual subagents returning concise structured text.
 - Run `1:1` sharpness and exposure inspection (`photo_kit.py inspect`) on
-  finalist candidates and close burst pairs.
+  finalist candidates and close burst pairs—**always pass original RAW or
+  full-resolution files**, never downscaled `--max-size` previews.
 - **Human Gate 1:** Present a concise tiered shortlist (with crop/retouch notes
   and promising sequence/diptych pairings) and let the user confirm final
-  keepers before moving on.
+  keepers before moving on. Optionally copy confirmed RAWs (+ sibling `.xmp`)
+  with `photo_meta.py collect` and stamp tier ratings/labels via
+  `photo_meta.py xmp write --tier`.
 
 ## Stage 2: Grade & Retouch (修图)
 
@@ -85,11 +91,12 @@ specified a preset/style.
 
 ### 2b. Backend-Adaptive Execution
 
-- Check **`## Local Environment`** at the bottom of this file **first**. If a
-  primary editor and directories are already recorded and accessible, skip
-  environment probing and reuse them directly (re-probe only if a path fails or
-  the user asks to switch tools).
-- If `## Local Environment` is `(unset)`, load
+- Check `.photo-darkroom.local.md` in the current photo workspace root and
+  **`## Local Environment`** at the bottom of this file **first**. If a primary
+  editor and directories are already recorded and accessible, skip environment
+  probing and reuse them directly (re-probe only if a path fails or the user
+  asks to switch tools).
+- If neither is configured, load
   [references/tool-backends.md](./references/tool-backends.md) and probe in
   priority order:
   1. **Active image MCP tools** already connected in the current session.
@@ -103,8 +110,11 @@ specified a preset/style.
      user wants fully headless batch RAW developing), recommend Darktable
      (`darktable-mcp` or `darktable-cli`).
   Once the user confirms which editor, film-emulation tool, and directories to
-  use, **write those confirmed values into `## Local Environment` below** so
-  subsequent sessions skip this setup step.
+  use, **persist those confirmed values**: write directly into
+  `## Local Environment` below when this skill is a standalone copy; if this
+  directory is symlinked/junctioned to a shared or Git-tracked skill repo, write
+  `.photo-darkroom.local.md` in the photo workspace root instead so the skill
+  repo stays clean.
 - When a film look is selected, check for installed film presets, plugins, or
   LUTs first—or offer guided installation from the **SpektraFilm-first** ladder
   in [references/tool-backends.md](./references/tool-backends.md) (always get
@@ -131,31 +141,41 @@ Goal: Catch technical defects and aesthetic drift before final delivery.
 - **Human Gate 3:** Present the comparison, note any recommended pixel-level
   touch-ups (with normalized `0.0-1.0` coordinates if handing off a lossless
   master to Photoshop), iterate if requested, or finalize requested export
-  formats and tidy temporary previews.
+  formats (use `photo_kit.py deliver` for color-managed sRGB, GPS-stripped,
+  size-capped web/social exports) and tidy temporary previews.
 
-## Optional Deterministic Helper (`scripts/photo_kit.py`)
+## Optional Deterministic Helpers
 
-Always resolve `scripts/photo_kit.py` relative to **this `SKILL.md` file's
-directory** (`<skill_dir>`), not the user's current photo folder:
+Always resolve scripts relative to **this `SKILL.md` file's directory**
+(`<skill_dir>`), not the user's current photo folder:
 
 ```bash
+# Pure stdlib (0 dependencies): metadata scan, safe RAW+XMP copy, XMP read/merge
+python "<skill_dir>/scripts/photo_meta.py" scan <raw_or_dir> [--burst-sec 3] [--scene-min 15]
+python "<skill_dir>/scripts/photo_meta.py" collect --src <dir> --out <dir> --names <...> --prefer-raw
+python "<skill_dir>/scripts/photo_meta.py" xmp read <targets...>
+python "<skill_dir>/scripts/photo_meta.py" xmp write <targets...> --tier S [--exposure +0.3]
+
+# Visual & delivery helpers (preview uses stdlib; others need Pillow/numpy)
 python "<skill_dir>/scripts/photo_kit.py" preview <raw_or_dir> --out <dir>
-python "<skill_dir>/scripts/photo_kit.py" inspect <img1> [img2 ...] --out <dir>
+python "<skill_dir>/scripts/photo_kit.py" inspect <full_res_raw_or_img> --out <dir>
 python "<skill_dir>/scripts/photo_kit.py" sheet <inputs...> --out <file.jpg> --mode contact|compare|grid
+python "<skill_dir>/scripts/photo_kit.py" deliver <inputs...> --out <dir> --max-size 2048 --max-mb 5
 ```
 
-Use `--help` for options. If Python or Pillow/numpy is unavailable, fall back
-cleanly to whatever native tools the environment provides.
+Use `--help` on any subcommand for options. If Python or Pillow/numpy is
+unavailable, fall back cleanly to whatever native tools the environment
+provides.
 
 ## Local Environment
 
-<!-- Machine-specific config saved after first-run confirmation. Reset to blank before committing to a public repository. -->
+<!-- Standalone-copy config saved after first-run confirmation. If this skill is linked from a shared/Git repo, save to .photo-darkroom.local.md in the photo workspace root instead. -->
 
 - Primary editor / MCP: (unset)
 - Film emulation tool / presets dir: (unset)
 - Preferred photo workspace / export dirs: (unset)
 - Machine notes: (unset)
 
-When these fields are `(unset)`, run the environment probe in Stage 2b, confirm
-with the user, and update this section in place so future sessions reuse it
-automatically.
+When neither `.photo-darkroom.local.md` nor these fields are set, run the
+environment probe in Stage 2b, confirm with the user, and save the confirmed
+values so future sessions reuse them automatically.

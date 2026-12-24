@@ -3,8 +3,9 @@
 
 Subcommands:
   preview  Extract embedded camera JPEG previews from RAW files (stdlib-first).
-  inspect  Build 1:1 sharpness & exposure verification cards with JSON metrics.
+  inspect  Build 1:1 sharpness, exposure & corner-black verification cards.
   sheet    Build numbered contact sheets, Before/After strips, or 10% crop grids.
+  deliver  Export color-managed sRGB, GPS-stripped, size-capped delivery files.
 """
 
 from __future__ import annotations
@@ -290,23 +291,53 @@ def _collect_files(inputs: Iterable[Path], allowed_exts: set[str]) -> list[Path]
     return found
 
 
+def _safe_float(val) -> float | None:
+    if val is None:
+        return None
+    if isinstance(val, (list, tuple)):
+        if not val:
+            return None
+        val = val[0]
+    try:
+        return float(val)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _safe_int(val) -> int | None:
+    if val is None:
+        return None
+    if isinstance(val, (list, tuple)):
+        for item in val:
+            try:
+                iv = int(item)
+                if iv != 0:
+                    return iv
+            except (TypeError, ValueError):
+                continue
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
 def _format_exif_brief(exif) -> str:
     if not exif:
         return ""
     ifd = exif if isinstance(exif, dict) else (exif.get_ifd(0x8769) if hasattr(exif, "get_ifd") else {})
     parts: list[str] = []
-    fl = ifd.get(37386)  # FocalLength
-    if fl:
-        parts.append(f"{float(fl):.0f}mm")
-    fn = ifd.get(33437)  # FNumber
-    if fn:
-        parts.append(f"f/{float(fn):.1f}")
-    et = ifd.get(33434)  # ExposureTime
-    if et:
-        v = float(et)
-        parts.append(f"1/{round(1/v)}s" if 0 < v < 0.5 else f"{v:g}s")
-    iso = ifd.get(34855)  # ISOSpeedRatings
-    if iso:
+    fl = _safe_float(ifd.get(37386))  # FocalLength
+    if fl is not None and fl > 0:
+        parts.append(f"{fl:.0f}mm")
+    fn = _safe_float(ifd.get(33437))  # FNumber
+    if fn is not None and fn > 0:
+        parts.append(f"f/{fn:.1f}")
+    et = _safe_float(ifd.get(33434))  # ExposureTime
+    if et is not None and et > 0:
+        parts.append(f"1/{round(1/et)}s" if et < 0.5 else f"{et:g}s")
+    iso = _safe_int(ifd.get(34855))  # ISOSpeedRatings
+    if iso is not None and iso > 0:
         parts.append(f"ISO{iso}")
     return " ".join(parts)
 
@@ -424,6 +455,27 @@ def _pick_auto_points(arr) -> list[tuple[float, float]]:
     return chosen[:3]
 
 
+def _check_corner_black(arr) -> dict[str, object]:
+    """Detect accidental dead-black corner triangles left after rotation/straightening."""
+    h, w = arr.shape[:2]
+    patch = max(8, min(24, min(w, h) // 80))
+    coords = {
+        "TL": arr[:patch, :patch],
+        "TR": arr[:patch, w - patch:],
+        "BL": arr[h - patch:, :patch],
+        "BR": arr[h - patch:, w - patch:],
+    }
+    ratios: dict[str, object] = {}
+    flagged: list[str] = []
+    for name, region in coords.items():
+        frac = round(float((region.max(axis=2) <= 2).mean()), 3)
+        ratios[name] = frac
+        if frac >= 0.25:
+            flagged.append(name)
+    ratios["flagged"] = flagged
+    return ratios
+
+
 def _parse_points(spec: str) -> list[tuple[float, float]]:
     pts = []
     for token in spec.split(";"):
@@ -456,6 +508,12 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         im, exif = _open_image_any(path)
         w, h = im.size
         arr = np.asarray(im, dtype=np.uint8)
+        corner_black = _check_corner_black(arr)
+        low_res_warning = (
+            f"Input is {w}x{h} (<2000px); pass original RAW or full-res file for true 1:1 sharpness check."
+            if max(w, h) < 2000
+            else None
+        )
         # Fast exposure stats on strided view for huge files
         stride = max(1, max(w, h) // 1600)
         sample = arr[::stride, ::stride]
@@ -489,7 +547,6 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
         # Compose inspection card: left overview + right stacked 1:1 crops
         pad = 16
-        header_h = 46
         panel_h = len(crops) * crop_sz + (len(crops) - 1) * pad
         ov_max_w = 880
         scale = min(ov_max_w / w, panel_h / h, 1.0)
@@ -505,17 +562,28 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             ov_draw.text((rx0 + 6, max(1, ry0 - 21)), str(idx + 1), fill="#111111", font=font_sm)
 
         card_w = pad * 3 + ov_w + crop_sz
+        exif_str = _format_exif_brief(exif)
+        res_tag = " [LOW-RES]" if low_res_warning else ""
+        line_meta = f"{path.name}  ({w}x{h}){res_tag}" + (f"  |  {exif_str}" if exif_str else "")
+        line_stats = f"p0.5={p05}  p50={p50}  p99.5={p995}  |  HI={hi_pct}%  LO={lo_pct}%"
+        if corner_black["flagged"]:
+            line_stats += f"  |  BLACK_CORNER={','.join(corner_black['flagged'])}"
+        single_line = f"{line_meta}  |  {line_stats}"
+
+        measure_draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        single_w = measure_draw.textbbox((0, 0), single_line, font=font_md)[2]
+        use_two_lines = single_w > (card_w - pad * 2)
+        header_h = 72 if use_two_lines else 46
+
         card_h = header_h + pad * 2 + max(ov_h, panel_h)
         card = Image.new("RGB", (card_w, card_h), "#1b1c1e")
         draw = ImageDraw.Draw(card)
 
-        exif_str = _format_exif_brief(exif)
-        title = (
-            f"{path.name}  ({w}x{h})"
-            + (f"  |  {exif_str}" if exif_str else "")
-            + f"  |  p0.5={p05}  p50={p50}  p99.5={p995}  |  HI={hi_pct}%  LO={lo_pct}%"
-        )
-        draw.text((pad, 13), title, fill="#f0f0f0", font=font_md)
+        if use_two_lines:
+            draw.text((pad, 10), line_meta, fill="#f0f0f0", font=font_md)
+            draw.text((pad, 38), line_stats, fill="#cfcfcf", font=font_md)
+        else:
+            draw.text((pad, 13), single_line, fill="#f0f0f0", font=font_md)
 
         ov_y = header_h + pad + (max(ov_h, panel_h) - ov_h) // 2
         card.paste(overview, (pad, ov_y))
@@ -530,13 +598,15 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                 outline=col,
                 width=3,
             )
-            tag = f" #{idx + 1}  1:1  L={lap_v} "
-            draw.rectangle((right_x + 3, cy_top + 3, right_x + 175, cy_top + 27), fill="#111111")
-            draw.text((right_x + 8, cy_top + 6), tag, fill=col, font=font_sm)
+            tag = f"#{idx + 1}  1:1  L={lap_v}"
+            tb = draw.textbbox((0, 0), tag, font=font_sm)
+            tw, th = tb[2] - tb[0], tb[3] - tb[1]
+            draw.rectangle((right_x + 3, cy_top + 3, right_x + tw + 16, cy_top + th + 13), fill="#111111")
+            draw.text((right_x + 9, cy_top + 7), tag, fill=col, font=font_sm)
 
         out_path = out_dir / f"{path.stem}_inspect.jpg"
         card.save(out_path, quality=92, icc_profile=_srgb_icc())
-        summary.append({
+        entry: dict[str, object] = {
             "file": path.name,
             "size": [w, h],
             "exif": exif_str,
@@ -545,10 +615,14 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             "p99.5": p995,
             "hi_pct": hi_pct,
             "lo_pct": lo_pct,
+            "corner_black": corner_black,
             "sharpness_L": sharpness,
             "points": pts,
             "card": str(out_path),
-        })
+        }
+        if low_res_warning:
+            entry["low_res_warning"] = low_res_warning
+        summary.append(entry)
 
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
@@ -668,17 +742,167 @@ def cmd_sheet(args: argparse.Namespace) -> int:
         return 1
 
     out = Path(args.out)
+    default_tiles = {"contact": 560, "compare": 960, "grid": 1400}
+    tile = args.tile if args.tile is not None else default_tiles[args.mode]
+
     if args.mode == "contact":
-        saved = _build_contact_sheets(files, out, args.cols, args.tile, args.max_per_sheet)
+        saved = _build_contact_sheets(files, out, args.cols, tile, args.max_per_sheet)
         print(json.dumps({"mode": "contact", "count": len(files), "outputs": saved}, ensure_ascii=False, indent=2))
     elif args.mode == "compare":
         labels = [s.strip() for s in args.labels.split(",")] if args.labels else []
-        saved = _build_compare_strip(files, out, args.tile, labels)
+        saved = _build_compare_strip(files, out, tile, labels)
         print(json.dumps({"mode": "compare", "count": len(files), "output": saved}, ensure_ascii=False, indent=2))
     elif args.mode == "grid":
-        saved = _build_coord_grid(files[0], out, max(args.tile, 1200))
+        if len(files) > 1:
+            print(f"[WARN] grid mode processes only the first image: {files[0].name}", file=sys.stderr)
+        saved = _build_coord_grid(files[0], out, max(tile, 1200))
         print(json.dumps({"mode": "grid", "source": files[0].name, "output": saved}, ensure_ascii=False, indent=2))
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Subcommand 4: deliver (color-managed sRGB, GPS-stripped, size-capped export)
+# ---------------------------------------------------------------------------
+
+def _convert_to_srgb(im):
+    Image, ImageCms, _, _, _ = _require_pil()
+    src_icc = im.info.get("icc_profile")
+    if src_icc:
+        try:
+            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(src_icc))
+            dst_profile = ImageCms.createProfile("sRGB")
+            base = im.convert("RGB") if im.mode not in ("RGB", "RGBA", "CMYK", "L") else im
+            converted = ImageCms.profileToProfile(
+                base,
+                src_profile,
+                dst_profile,
+                renderingIntent=ImageCms.Intent.PERCEPTUAL,
+                outputMode="RGB",
+            )
+            if converted is not None:
+                return converted
+        except Exception:
+            pass
+    return im.convert("RGB")
+
+
+def _open_for_deliver(path: Path):
+    """Open image or RAW while preserving ICC profile and raw EXIF bytes."""
+    Image, _, _, _, _ = _require_pil()
+    if path.suffix.lower() in RAW_EXTS:
+        jpeg, ori, _ = extract_raw_preview_bytes(path)
+        im = Image.open(io.BytesIO(jpeg))
+        im.load()
+        icc = im.info.get("icc_profile")
+        exif = im.getexif()
+        im = _apply_orientation(im, ori)
+        if icc:
+            im.info["icc_profile"] = icc
+        return im, exif
+    im = Image.open(path)
+    im.load()
+    icc = im.info.get("icc_profile")
+    exif = im.getexif()
+    im = _apply_orientation(im, 1)
+    if icc:
+        im.info["icc_profile"] = icc
+    return im, exif
+
+
+def _sanitize_exif_bytes(exif, strip_all: bool) -> tuple[bytes | None, bool]:
+    if strip_all or not exif:
+        return None, True
+    try:
+        if 34853 in exif:  # GPSInfo (0x8825)
+            del exif[34853]
+        if 274 in exif:  # Orientation already baked into pixels
+            exif[274] = 1
+        return exif.tobytes(), True
+    except Exception:
+        return None, True
+
+
+def _encode_image(im, fmt: str, quality: int, srgb_icc: bytes, exif_bytes: bytes | None) -> bytes:
+    buf = io.BytesIO()
+    if fmt == "jpg":
+        kwargs: dict[str, object] = {
+            "format": "JPEG",
+            "quality": quality,
+            "optimize": True,
+            "icc_profile": srgb_icc,
+        }
+        if exif_bytes:
+            kwargs["exif"] = exif_bytes
+        im.save(buf, **kwargs)
+    elif fmt == "webp":
+        kwargs = {
+            "format": "WEBP",
+            "quality": quality,
+            "method": 6,
+            "icc_profile": srgb_icc,
+        }
+        if exif_bytes:
+            kwargs["exif"] = exif_bytes
+        im.save(buf, **kwargs)
+    else:  # png
+        im.save(buf, format="PNG", optimize=True, icc_profile=srgb_icc)
+    return buf.getvalue()
+
+
+def cmd_deliver(args: argparse.Namespace) -> int:
+    Image, _, _, _, _ = _require_pil()
+    from PIL import ImageFilter
+
+    files = _collect_files([Path(p) for p in args.inputs], IMG_EXTS | RAW_EXTS)
+    if not files:
+        print("[WARN] No supported image or RAW files found.", file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    srgb_icc = _srgb_icc()
+    max_bytes = int(args.max_mb * 1024 * 1024) if args.max_mb and args.max_mb > 0 else 0
+    results = []
+
+    for path in files:
+        dst = out_dir / f"{path.stem}{args.suffix}.{args.format}"
+        if dst.resolve() == path.resolve():
+            results.append({"source": path.name, "output": str(dst), "status": "refused_overwrite_source"})
+            continue
+        if dst.exists() and not args.overwrite:
+            results.append({"source": path.name, "output": str(dst), "status": "skipped"})
+            continue
+
+        im, exif = _open_for_deliver(path)
+        im = _convert_to_srgb(im)
+        if args.max_size > 0 and max(im.size) > args.max_size:
+            im.thumbnail((args.max_size, args.max_size), Image.Resampling.LANCZOS)
+        if args.sharpen:
+            im = im.filter(ImageFilter.UnsharpMask(radius=0.8, percent=50, threshold=2))
+
+        exif_bytes, gps_stripped = _sanitize_exif_bytes(exif, args.strip_all_exif)
+        quality = args.quality
+        data = _encode_image(im, args.format, quality, srgb_icc, exif_bytes)
+
+        if max_bytes > 0 and args.format in ("jpg", "webp"):
+            while len(data) > max_bytes and quality > 65:
+                quality = max(65, quality - 3)
+                data = _encode_image(im, args.format, quality, srgb_icc, exif_bytes)
+
+        dst.write_bytes(data)
+        results.append({
+            "source": path.name,
+            "output": str(dst),
+            "size": list(im.size),
+            "bytes": len(data),
+            "quality": quality if args.format in ("jpg", "webp") else None,
+            "color_space": "sRGB",
+            "gps_stripped": gps_stripped,
+            "status": "ok",
+        })
+
+    print(json.dumps(results, ensure_ascii=False, indent=2))
+    return 0 if any(r["status"] in ("ok", "skipped") for r in results) else 1
 
 
 # ---------------------------------------------------------------------------
@@ -711,10 +935,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_sheet.add_argument("--out", required=True, help="Output JPEG path.")
     p_sheet.add_argument("--mode", choices=["contact", "compare", "grid"], default="contact")
     p_sheet.add_argument("--cols", type=int, default=4, help="Columns for contact mode (default: 4).")
-    p_sheet.add_argument("--tile", type=int, default=560, help="Tile width (contact) or strip height (compare) in px.")
+    p_sheet.add_argument("--tile", type=int, default=None, help="Tile width/height px (defaults: contact=560, compare=960, grid=1400).")
     p_sheet.add_argument("--max-per-sheet", type=int, default=16, help="Max images per contact sheet page (default: 16).")
     p_sheet.add_argument("--labels", default="", help="Comma-separated labels for compare mode.")
     p_sheet.set_defaults(func=cmd_sheet)
+
+    p_del = sub.add_parser("deliver", help="Export color-managed sRGB, GPS-stripped delivery copies.")
+    p_del.add_argument("inputs", nargs="+", help="Image/RAW file(s) or directory.")
+    p_del.add_argument("--out", required=True, help="Output directory for delivery files.")
+    p_del.add_argument("--max-size", type=int, default=2048, help="Longest edge in px (0 keeps original size, default: 2048).")
+    p_del.add_argument("--format", choices=["jpg", "png", "webp"], default="jpg", help="Output format (default: jpg).")
+    p_del.add_argument("--quality", type=int, default=92, help="Initial JPEG/WebP quality (default: 92).")
+    p_del.add_argument("--max-mb", type=float, default=0.0, help="Optional max file size in MB (auto-steps quality down to 65).")
+    p_del.add_argument("--strip-all-exif", action="store_true", help="Remove all EXIF metadata (default strips GPS only).")
+    p_del.add_argument("--sharpen", action="store_true", help="Apply gentle output sharpening after resize.")
+    p_del.add_argument("--suffix", default="", help="Optional filename suffix (e.g. '_web').")
+    p_del.add_argument("--overwrite", action="store_true", help="Overwrite existing output files.")
+    p_del.set_defaults(func=cmd_deliver)
 
     return parser
 

@@ -26,7 +26,7 @@ before touching any editing sliders.
 | `film-grab.com` | Master cinema frames, director/DP color scripts, organic film palettes | `site:film-grab.com <film or mood>` (free, no login, clean full frames) |
 | `shot.cafe` | Granular lighting/weather/practical-light tags + RGB parade color analysis | Search by lighting condition (`overcast`, `tungsten`, `blue hour`, `mist`) |
 | `screenmusings.org` | Clean, high-impact cinematic color & composition stills | `site:screenmusings.org <film or color>` |
-| `flim.ai` | Searching cinema/commercial frames by palette, emotion, or framing | Useful when looking for a specific color mood rather than a known title |
+| `flim.ai` | Searching cinema/commercial frames by palette, emotion, or framing | Useful when looking for a specific color mood *(may occasionally prompt login; prefer `film-grab.com` / `shot.cafe` first)* |
 
 ### Documentary, Street, Landscape & Film Photography
 
@@ -35,7 +35,7 @@ before touching any editing sliders.
 | `magnumphotos.com` | Documentary, street, humanist color & B&W restraint | `site:magnumphotos.com <photographer or theme>` |
 | `lfi-online.de` | Curated Leica gallery: minimalist B&W, street, atmospheric landscape | Great for clean, restrained contrast and timeless color |
 | `lensculture.com` / `worldpressphoto.org` | Contemporary editorial, portrait, and visual storytelling | Useful for modern natural-skin-tone & documentary color references |
-| `1x.com` / `nationalgeographic.com` | High-bar landscape, wildlife, and natural-light color separation | Good anchor for dramatic yet physically grounded nature light |
+| `1x.com` / `nationalgeographic.com` | High-bar landscape, wildlife, and natural-light color separation | Good anchor for dramatic yet physically grounded nature light *(NatGeo may occasionally show a paywall)* |
 | `lomography.com/films` | Real-world sample photos filtered by actual film stock | Look up specific stocks (`Portra 400`, `Vision3 500T`, `Tri-X`, `Velvia`) |
 
 ### Fine Art & Museum Open-Access (Lighting, Color Harmony & Composition)

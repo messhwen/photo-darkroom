@@ -6,10 +6,12 @@ servers—probe first, report clearly, and let the user choose.
 
 ## 1. Environment Probe Priority
 
-0. **Check `## Local Environment` in `SKILL.md` first**: If a primary editor,
-   film tool, and directories are already saved and valid, reuse them directly
-   without re-probing. Only re-run the probe when fields are `(unset)`, a saved
-   path stops working, or the user asks to switch tools.
+0. **Check saved local config first**: Read `.photo-darkroom.local.md` in the
+   current photo workspace root if present, otherwise read `## Local Environment`
+   in `SKILL.md`. If a primary editor, film tool, and directories are already
+   saved and valid, reuse them directly without re-probing. Only re-run the
+   probe when both are unset, a saved path stops working, or the user asks to
+   switch tools.
 
 Run this lightweight check before starting Stage 2b on a new machine:
 
@@ -28,8 +30,9 @@ Run this lightweight check before starting Stage 2b on a new machine:
    - No pro software installed (or user wants fully headless batch RAW grading)
      -> recommend installing free, cross-platform **Darktable** as fallback.
    - Once the user confirms their preferred editor, film-emulation tool, and
-     working/export directories, save them into `## Local Environment` in
-     `SKILL.md` so future sessions skip setup.
+     working/export directories, persist them: write into `## Local Environment`
+     in `SKILL.md` for a standalone copy, or into `.photo-darkroom.local.md` in
+     the photo workspace root when the skill is linked from a shared/Git repo.
 
 ## 2. Backend Playbooks
 
@@ -46,7 +49,9 @@ Run this lightweight check before starting Stage 2b on a new machine:
     `crs:Whites2012`, `crs:Blacks2012`, `crs:ToneCurvePV2012`,
     `crs:HueAdjustment*`, `crs:SaturationAdjustment*`, `crs:LuminanceAdjustment*`,
     `crs:CropTop/Left/Bottom/Right`) for non-destructive RAW base development—
-    Photoshop ACR and Lightroom Classic read `.xmp` natively—then use Photoshop
+    Photoshop ACR and Lightroom Classic read `.xmp` natively (use
+    `scripts/photo_meta.py xmp write` to merge ratings and CRS fields safely
+    without clobbering existing edits)—then use Photoshop
     MCP or ExtendScript for layered color finishing, local masking, cleanup, and
     export.
   - **Batch RAW transparency**: If the user needs 20+ RAWs batch-graded
