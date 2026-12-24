@@ -15,19 +15,28 @@ agent supporting `SKILL.md`.
 - **High-agency, minimal constraints**: Trust frontier model judgment; enforce
   only the hard invariants where agents reliably fail (immutable originals,
   `1:1` sharpness checks, visual alignment before grading, pixel-level review).
-- **Local-tool first**: Probe and use what the photographer already has
-  (Lightroom Classic, Photoshop + `.xmp`, Capture One, or connected MCPs)
-  before falling back to open-source Darktable.
+- **Local-tool first & persistent setup**: Probe and use what the photographer
+  already has (Lightroom Classic, Photoshop + `.xmp`, Capture One, or connected
+  MCPs) before falling back to open-source Darktable. After first-run
+  confirmation, the chosen editor, film tool, and working directories are saved
+  into `## Local Environment` inside `SKILL.md` so future sessions skip setup
+  *(keep those fields blank before committing to a public repository)*.
+- **SpektraFilm-first film emulation**: Supports native Darktable `spektrafilm`
+  modules, standalone headless CLIs (`spektrafilm-rs` / `spektrafilm-lut`), and
+  zero-compile Photoshop/Lightroom `.cube` LUT & `.xmp` preset bridges
+  (`OpenSourceLuts`, `EmulsionPresets`, `t3mujinpack`).
 
 ## Repository Layout
 
 ```text
 photo-darkroom/
-├── SKILL.md                        # Core 3-stage orchestration & invariants
+├── SKILL.md                        # Core 3-stage orchestration, invariants & Local Environment
+├── LICENSE                         # MIT License
+├── .gitattributes                  # Enforces LF line endings across OSes
 ├── references/                     # Loaded on demand per stage
 │   ├── curation-taste.md           # Multi-lens aesthetic & culling rubric
 │   ├── reference-sources.md        # Curated cinema/photography/museum sites
-│   └── tool-backends.md            # PS/LrC/C1/Darktable probing & playbooks
+│   └── tool-backends.md            # PS/LrC/C1/Darktable & SpektraFilm playbooks
 └── scripts/
     └── photo_kit.py                # Optional cross-platform helper CLI
 ```
@@ -72,3 +81,7 @@ python scripts/photo_kit.py sheet ./_previews --out ./_work/contact.jpg --mode c
 python scripts/photo_kit.py sheet before.jpg after.jpg --out ./_work/compare.jpg --mode compare
 python scripts/photo_kit.py sheet hero.jpg --out ./_work/grid.jpg --mode grid
 ```
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

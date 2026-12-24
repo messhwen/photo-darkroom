@@ -6,7 +6,12 @@ servers—probe first, report clearly, and let the user choose.
 
 ## 1. Environment Probe Priority
 
-Run this lightweight check before starting Stage 2b:
+0. **Check `## Local Environment` in `SKILL.md` first**: If a primary editor,
+   film tool, and directories are already saved and valid, reuse them directly
+   without re-probing. Only re-run the probe when fields are `(unset)`, a saved
+   path stops working, or the user asks to switch tools.
+
+Run this lightweight check before starting Stage 2b on a new machine:
 
 1. **Connected MCP tools** (inspect the session's active tool list):
    - Lightroom / Capture One / Photoshop / Darktable MCP already available ->
@@ -17,11 +22,14 @@ Run this lightweight check before starting Stage 2b:
    - **Capture One**: `CaptureOne.exe` / `/Applications/Capture One*`
    - **Darktable**: `darktable-cli`, `darktable`, `darktable-mcp`
    - **RawTherapee**: `rawtherapee-cli`
-3. **Choose the cleanest path** with the user:
+3. **Confirm & persist**:
    - Pro software installed + no MCP -> propose the matching lightweight bridge
      below (or ask if they want to add an MCP).
    - No pro software installed (or user wants fully headless batch RAW grading)
      -> recommend installing free, cross-platform **Darktable** as fallback.
+   - Once the user confirms their preferred editor, film-emulation tool, and
+     working/export directories, save them into `## Local Environment` in
+     `SKILL.md` so future sessions skip setup.
 
 ## 2. Backend Playbooks
 
@@ -90,7 +98,71 @@ Run this lightweight check before starting Stage 2b:
      same `--configdir` while MCP holds `data.db.lock`. Check `tiff/bpp`
      (switch to `16` when exporting masters for heavy Photoshop retouching).
 
-## 3. Handoff to Pixel Retouching (RAW -> Photoshop)
+## 3. Film Emulation, Presets & 3D LUTs (SpektraFilm-First)
+
+Most photographers do not have film packs pre-installed. Follow a 3-step loop:
+1. **Probe first** for existing film modules, styles, presets, or `.cube` LUTs
+   in the active backend.
+2. **Offer guided installation if missing**: Recommend the cleanest open-source
+   option matching the user's editor below. Always get explicit user
+   confirmation before downloading or installing anything, then record the
+   installed tool/directory in `SKILL.md`'s `## Local Environment`.
+3. **Apply non-destructively & verify**: Check rendered pixels and compare
+   honestly against clean digital grading (`AgX` / `Sigmoid`).
+
+### SpektraFilm Progressive Ladder (Primary Recommendation)
+
+1. **Darktable 5.8+ native `spektrafilm` module (`darktable-mcp` / `darktable-cli`)**:
+   - Best all-in-one RAW pipeline (exposure, white balance, lens correction,
+     physical film emulsion, paper print, grain, halation, and export in one
+     linear space).
+   - Call `list_styles` (filter by `film`, `胶片`, or stock names like `portra`,
+     `vision3`, `kodachrome`, `trix`, `fuji`) and `list_modules` to discover
+     installed presets dynamically—never hardcode custom preset names.
+   - Prefer `apply_style`. When customizing a `spektrafilm` stack directly,
+     read `module_schema` / MCP tool descriptions for valid stock/paper fields
+     or hashes and pass `disable_tone_mappers=true` to avoid double tone mapping.
+2. **Standalone headless CLI (no Darktable required)**:
+   - **Rust CLI (fastest)**: `turbasvin/spektrafilm-rs`
+     (`cargo build --release -p spektrafilm-cli`; defaults to WGSL GPU, also
+     supports CUDA and `--features precision-f64` reference CPU precision).
+   - **Python reference & LUT baker (zero compile)**:
+     `uv tool install git+https://github.com/andreavolpato/spektrafilm.git`
+     (provides the `spektrafilm` app and `spektrafilm-lut` CLI to bake `.cube`
+     or HaldCLUT files, plus a Python API).
+3. **Adobe Photoshop / Lightroom Classic / Capture One**:
+   - **`.cube` 3D LUT bridge**: Bake custom LUTs via `spektrafilm-lut` or fetch
+     pre-baked SpektraFilm `.cube` LUTs from `Norton0924/OpenSourceLuts` (154
+     open-source film LUTs). In Photoshop, apply via a non-destructive **Color
+     Lookup** adjustment layer (adjust opacity freely; add grain/halation
+     separately since 3D LUTs capture color and tone only).
+   - **Native Lightroom / ACR `.xmp` presets**: Offer MIT-licensed
+     `peva3/EmulsionPresets` (451 `.xmp` film presets covering Portra, Gold,
+     Ektar, Tri-X, Fuji Velvia/Provia/Acros/Classic Chrome, Ilford, CineStill).
+     With user approval, install into Adobe's `CameraRaw/Settings` directory
+     (Windows: `%APPDATA%\Adobe\CameraRaw\Settings\`; macOS:
+     `~/Library/Application Support/Adobe/CameraRaw/Settings/`).
+4. **Standard / older Darktable & RawTherapee fallback**:
+   - `t3mujinpack/t3mujinpack`: Widely used native Darktable `.dtstyle` film
+     pack (zero plugin compile needed; load via `import_style`).
+   - `cedeber/hald-clut`: Classic HaldCLUT PNG collection for RawTherapee's
+     Film Simulation panel or Darktable's `lut3d` module.
+   - *Commercial benchmarks* (use if already owned or explicitly requested):
+     Dehancer, RNI All Films, Mastin Labs.
+
+### Film Calibration Guardrail
+
+- **Always verify exposure and color casts after applying a film filter.**
+  Some film/push presets carry strong built-in offsets (e.g., high-key portrait
+  presets running ~`+1.4 EV` bright and prone to clipped highlights, or dark
+  mood looks running `-1.5` to `-2 EV` dark). Refine with `exposure`,
+  `toneequal`, and `colorequal` (or equivalent controls).
+- **Stay honest**: Compare film outputs against a clean digital baseline
+  (`AgX` / `Sigmoid` or neutral ACR/LrC curve). If a film preset crushes
+  shadows, turns skies/clouds magenta, or muddies water hues, drop the preset
+  for that frame and grade cleanly instead.
+
+## 4. Handoff to Pixel Retouching (RAW -> Photoshop)
 
 When global grading is done but an image needs complex object removal, sky/edge
 expansion, or skin retouching:

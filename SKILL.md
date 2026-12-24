@@ -1,11 +1,18 @@
 ---
 name: photo-darkroom
 description: >-
-  End-to-end photography culling, reference-aligned color grading, retouching,
-  and visual QA workflow for RAW and JPEG shoots. Use when the user wants to
-  cull or shortlist photos, search visual style/color references before grading,
-  develop RAW files or retouch images (via Photoshop, Lightroom, Capture One,
-  or Darktable), or review edited photos before export.
+  End-to-end photography culling, visual reference alignment, RAW developing,
+  film emulation (SpektraFilm / LUTs / presets), retouching, and visual QA
+  workflow for RAW and JPEG shoots. Use whenever the user asks to cull or
+  select photos (选片/挑片), search color or style references (找样张/参考图),
+  grade or retouch photos (修图/调色/胶片滤镜/胶片模拟) via Photoshop, Lightroom,
+  Capture One, or Darktable, or review edited exports (审片/验收). Not for
+  generating images from scratch or UI/graphic design.
+license: MIT
+compatibility: >-
+  Optional Python 3.9+ with Pillow and numpy for scripts/photo_kit.py; works
+  with Photoshop, Lightroom Classic, Capture One, Darktable, or standalone
+  SpektraFilm.
 ---
 
 # Photo Darkroom
@@ -64,6 +71,11 @@ specified a preset/style.
 - Load [references/reference-sources.md](./references/reference-sources.md) and
   search high-craft cinema, photography, and fine-art archives for **2-4
   distinct, real (non-AI-slop) directions**.
+  - Include **film emulation / classic analog stocks** (e.g., Portra, Vision3,
+    Kodachrome, Provia/Velvia, Tri-X/Double-X — verifiable on
+    `lomography.com/films`) as a primary option alongside cinema and fine-art
+    looks. Clarify whether the user prefers organic film texture (grain,
+    halation, emulsion shift) or clean zero-grain modern digital grading.
   - For a batch of photos, group by lighting/scene cluster and align once per
     cluster rather than stopping on every frame.
 - Present **direct clickable reference links** alongside a crisp breakdown of
@@ -73,8 +85,13 @@ specified a preset/style.
 
 ### 2b. Backend-Adaptive Execution
 
-- Load [references/tool-backends.md](./references/tool-backends.md) and probe
-  the local environment in priority order:
+- Check **`## Local Environment`** at the bottom of this file **first**. If a
+  primary editor and directories are already recorded and accessible, skip
+  environment probing and reuse them directly (re-probe only if a path fails or
+  the user asks to switch tools).
+- If `## Local Environment` is `(unset)`, load
+  [references/tool-backends.md](./references/tool-backends.md) and probe in
+  priority order:
   1. **Active image MCP tools** already connected in the current session.
   2. **Installed pro software on the machine** (Lightroom Classic, Capture One,
      Photoshop). Prefer tools the photographer already owns—e.g. pairing
@@ -85,6 +102,13 @@ specified a preset/style.
   3. **Open-source fallback**: if no pro photo software is available (or the
      user wants fully headless batch RAW developing), recommend Darktable
      (`darktable-mcp` or `darktable-cli`).
+  Once the user confirms which editor, film-emulation tool, and directories to
+  use, **write those confirmed values into `## Local Environment` below** so
+  subsequent sessions skip this setup step.
+- When a film look is selected, check for installed film presets, plugins, or
+  LUTs first—or offer guided installation from the **SpektraFilm-first** ladder
+  in [references/tool-backends.md](./references/tool-backends.md) (always get
+  explicit user confirmation before downloading or installing anything).
 - Lock framing first: straighten horizons/verticals and finalize crop before
   color grading (for tight geometry, `photo_kit.py sheet --mode grid` overlays
   a 10% normalized coordinate grid).
@@ -111,14 +135,27 @@ Goal: Catch technical defects and aesthetic drift before final delivery.
 
 ## Optional Deterministic Helper (`scripts/photo_kit.py`)
 
-`scripts/photo_kit.py` is a small, cross-platform CLI helper for the mechanical
-tasks models often fumble when rewriting ad hoc:
+Always resolve `scripts/photo_kit.py` relative to **this `SKILL.md` file's
+directory** (`<skill_dir>`), not the user's current photo folder:
 
 ```bash
-python scripts/photo_kit.py preview <raw_or_dir> --out <dir>
-python scripts/photo_kit.py inspect <img1> [img2 ...] --out <dir>
-python scripts/photo_kit.py sheet <inputs...> --out <file.jpg> --mode contact|compare|grid
+python "<skill_dir>/scripts/photo_kit.py" preview <raw_or_dir> --out <dir>
+python "<skill_dir>/scripts/photo_kit.py" inspect <img1> [img2 ...] --out <dir>
+python "<skill_dir>/scripts/photo_kit.py" sheet <inputs...> --out <file.jpg> --mode contact|compare|grid
 ```
 
 Use `--help` for options. If Python or Pillow/numpy is unavailable, fall back
 cleanly to whatever native tools the environment provides.
+
+## Local Environment
+
+<!-- Machine-specific config saved after first-run confirmation. Reset to blank before committing to a public repository. -->
+
+- Primary editor / MCP: (unset)
+- Film emulation tool / presets dir: (unset)
+- Preferred photo workspace / export dirs: (unset)
+- Machine notes: (unset)
+
+When these fields are `(unset)`, run the environment probe in Stage 2b, confirm
+with the user, and update this section in place so future sessions reuse it
+automatically.
