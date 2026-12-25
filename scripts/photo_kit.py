@@ -3,9 +3,9 @@
 
 Subcommands:
   preview  Extract embedded camera JPEG previews from RAW files (stdlib-first).
-  inspect  Build 1:1 sharpness, exposure & corner-black verification cards.
-  sheet    Build numbered contact sheets, Before/After strips, or 10% crop grids.
-  deliver  Export color-managed sRGB, GPS-stripped, size-capped delivery files.
+  inspect  Build 1:1 sharpness, exposure, shadow-cast & Before/After cards.
+  sheet    Build contact sheets, comparisons (strip/grid), 10% grids, or level guides.
+  deliver  Export color-managed sRGB, GPS-stripped, QA-checked delivery files.
 """
 
 from __future__ import annotations
@@ -482,9 +482,67 @@ def _parse_points(spec: str) -> list[tuple[float, float]]:
         token = token.strip()
         if not token:
             continue
-        xs, ys = token.split(",")
+        parts = token.split(",")
+        if len(parts) != 2:
+            sys.exit(f"[ERROR] Invalid --points entry (expected 'x,y'): {token}")
+        xs, ys = parts
         pts.append((max(0.0, min(1.0, float(xs))), max(0.0, min(1.0, float(ys)))))
+    if not pts:
+        sys.exit("[ERROR] --points must contain at least one 'x,y' pair (or 'auto').")
     return pts[:3]
+
+
+def _exposure_and_cast_stats(arr) -> dict[str, object]:
+    """Compute fast tonal percentiles, clipping, corner-black, and Zone I-III shadow cast."""
+    np = _require_numpy()
+    h, w = arr.shape[:2]
+    corner_black = _check_corner_black(arr)
+    stride = max(1, max(w, h) // 1600)
+    sample = arr[::stride, ::stride]
+    luma = (
+        0.2126 * sample[:, :, 0]
+        + 0.7152 * sample[:, :, 1]
+        + 0.0722 * sample[:, :, 2]
+    )
+    p05, p50, p995 = [round(float(v), 1) for v in np.percentile(luma, [0.5, 50.0, 99.5])]
+    hi_pct = round(float((sample.max(axis=2) >= 253).mean() * 100.0), 2)
+    lo_pct = round(float((sample.max(axis=2) <= 2).mean() * 100.0), 2)
+
+    shadow_mask = (luma >= 5.0) & (luma <= 55.0)
+    shadow_rgb: list[float] | None = None
+    shadow_b_minus_r: float | None = None
+    if int(shadow_mask.sum()) >= 32:
+        smean = sample[shadow_mask].mean(axis=0)
+        shadow_rgb = [round(float(v), 1) for v in smean]
+        shadow_b_minus_r = round(float(smean[2] - smean[0]), 1)
+
+    return {
+        "p0.5": p05,
+        "p50": p50,
+        "p99.5": p995,
+        "hi_pct": hi_pct,
+        "lo_pct": lo_pct,
+        "corner_black": corner_black,
+        "shadow_rgb": shadow_rgb,
+        "shadow_b_minus_r": shadow_b_minus_r,
+    }
+
+
+def _extract_crop_metrics(im, cx: float, cy: float, crop_sz: int):
+    """Extract a 1:1 square crop centered near normalized (cx, cy) with sharpness & RGB mean."""
+    np = _require_numpy()
+    w, h = im.size
+    half = crop_sz // 2
+    x0 = max(0, min(w - crop_sz, int(cx * w) - half)) if w > crop_sz else 0
+    y0 = max(0, min(h - crop_sz, int(cy * h) - half)) if h > crop_sz else 0
+    x1 = min(w, x0 + crop_sz)
+    y1 = min(h, y0 + crop_sz)
+    sub = im.crop((x0, y0, x1, y1))
+    sub_arr = np.asarray(sub, dtype=np.float32)
+    sub_gray = sub_arr @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    lap_v = round(_laplacian_var(sub_gray), 1)
+    rgb_mean = [round(float(v), 1) for v in sub_arr.mean(axis=(0, 1))]
+    return sub, (x0, y0, x1, y1), lap_v, rgb_mean
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
@@ -496,9 +554,16 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         print("[WARN] No supported image or RAW files found.", file=sys.stderr)
         return 1
 
+    before_path = Path(args.compare) if args.compare else None
+    before_im = None
+    if before_path is not None:
+        if not before_path.is_file():
+            sys.exit(f"[ERROR] --compare file not found: {before_path}")
+        before_im, _ = _open_image_any(before_path)
+
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    crop_sz = args.crop_size
+    crop_sz = max(32, args.crop_size)
     colors = ["#ff5c5c", "#4cc9f0", "#ffd166"]
     font_md = _load_font(18)
     font_sm = _load_font(15)
@@ -508,45 +573,48 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         im, exif = _open_image_any(path)
         w, h = im.size
         arr = np.asarray(im, dtype=np.uint8)
-        corner_black = _check_corner_black(arr)
+        stats = _exposure_and_cast_stats(arr)
+        p05, p50, p995 = stats["p0.5"], stats["p50"], stats["p99.5"]
+        hi_pct, lo_pct = stats["hi_pct"], stats["lo_pct"]
+        corner_black = stats["corner_black"]
+        shadow_rgb = stats["shadow_rgb"]
+        shadow_br = stats["shadow_b_minus_r"]
+
         low_res_warning = (
             f"Input is {w}x{h} (<2000px); pass original RAW or full-res file for true 1:1 sharpness check."
             if max(w, h) < 2000
             else None
         )
-        # Fast exposure stats on strided view for huge files
-        stride = max(1, max(w, h) // 1600)
-        sample = arr[::stride, ::stride]
-        luma = (
-            0.2126 * sample[:, :, 0]
-            + 0.7152 * sample[:, :, 1]
-            + 0.0722 * sample[:, :, 2]
-        )
-        p05, p50, p995 = [round(float(v), 1) for v in np.percentile(luma, [0.5, 50.0, 99.5])]
-        hi_pct = round(float((sample.max(axis=2) >= 253).mean() * 100.0), 2)
-        lo_pct = round(float((sample.max(axis=2) <= 2).mean() * 100.0), 2)
+        compare_mismatch_warning = None
+        if before_im is not None:
+            bw, bh = before_im.size
+            ar_diff = abs((w / max(h, 1)) - (bw / max(bh, 1))) / max(bw / max(bh, 1), 1e-6)
+            sz_diff = max(abs(w - bw) / max(w, bw, 1), abs(h - bh) / max(h, bh, 1))
+            if ar_diff > 0.01 or sz_diff > 0.05:
+                compare_mismatch_warning = (
+                    f"Compare size/aspect mismatch: candidate is {w}x{h} vs compare {bw}x{bh}; "
+                    "normalized 1:1 crops may not align to identical scene pixels."
+                )
 
         pts = _pick_auto_points(arr) if args.points == "auto" else _parse_points(args.points)
-        crops = []
-        boxes = []
-        sharpness = []
+        crops, boxes, sharpness, crop_rgbs = [], [], [], []
+        before_crops, before_sharpness, before_rgbs = [], [], []
 
         for cx, cy in pts:
-            half = crop_sz // 2
-            x0 = max(0, min(w - crop_sz, int(cx * w) - half)) if w > crop_sz else 0
-            y0 = max(0, min(h - crop_sz, int(cy * h) - half)) if h > crop_sz else 0
-            x1 = min(w, x0 + crop_sz)
-            y1 = min(h, y0 + crop_sz)
-            sub = im.crop((x0, y0, x1, y1))
-            sub_arr = np.asarray(sub, dtype=np.float32)
-            sub_gray = sub_arr @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
-            lap_v = round(_laplacian_var(sub_gray), 1)
+            sub, box, lap_v, rgb_m = _extract_crop_metrics(im, cx, cy, crop_sz)
             crops.append(sub)
-            boxes.append((x0, y0, x1, y1))
+            boxes.append(box)
             sharpness.append(lap_v)
+            crop_rgbs.append(rgb_m)
+            if before_im is not None:
+                b_sub, _, b_lap, b_rgb = _extract_crop_metrics(before_im, cx, cy, crop_sz)
+                before_crops.append(b_sub)
+                before_sharpness.append(b_lap)
+                before_rgbs.append(b_rgb)
 
-        # Compose inspection card: left overview + right stacked 1:1 crops
+        # Compose inspection card: left overview + right 1:1 crops (or Before | After pairs)
         pad = 16
+        pair_gap = 8
         panel_h = len(crops) * crop_sz + (len(crops) - 1) * pad
         ov_max_w = 880
         scale = min(ov_max_w / w, panel_h / h, 1.0)
@@ -561,11 +629,16 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             ov_draw.rectangle((rx0, max(0, ry0 - 22), rx0 + 24, max(22, ry0)), fill=col)
             ov_draw.text((rx0 + 6, max(1, ry0 - 21)), str(idx + 1), fill="#111111", font=font_sm)
 
-        card_w = pad * 3 + ov_w + crop_sz
+        right_w = (crop_sz * 2 + pair_gap) if before_im is not None else crop_sz
+        card_w = pad * 3 + ov_w + right_w
         exif_str = _format_exif_brief(exif)
         res_tag = " [LOW-RES]" if low_res_warning else ""
-        line_meta = f"{path.name}  ({w}x{h}){res_tag}" + (f"  |  {exif_str}" if exif_str else "")
+        mismatch_tag = " [DIFF-SIZE]" if compare_mismatch_warning else ""
+        cmp_tag = f" vs {before_path.name}" if before_path is not None else ""
+        line_meta = f"{path.name}{cmp_tag}  ({w}x{h}){res_tag}{mismatch_tag}" + (f"  |  {exif_str}" if exif_str else "")
         line_stats = f"p0.5={p05}  p50={p50}  p99.5={p995}  |  HI={hi_pct}%  LO={lo_pct}%"
+        if shadow_br is not None and abs(shadow_br) >= 4.0:
+            line_stats += f"  |  SH_B-R={shadow_br:+.1f}"
         if corner_black["flagged"]:
             line_stats += f"  |  BLACK_CORNER={','.join(corner_black['flagged'])}"
         single_line = f"{line_meta}  |  {line_stats}"
@@ -591,20 +664,28 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         right_x = pad * 2 + ov_w
         for idx, (crop_im, lap_v) in enumerate(zip(crops, sharpness)):
             cy_top = header_h + pad + idx * (crop_sz + pad)
-            card.paste(crop_im, (right_x, cy_top))
             col = colors[idx % len(colors)]
-            draw.rectangle(
-                (right_x, cy_top, right_x + crop_im.width - 1, cy_top + crop_im.height - 1),
-                outline=col,
-                width=3,
-            )
-            tag = f"#{idx + 1}  1:1  L={lap_v}"
-            tb = draw.textbbox((0, 0), tag, font=font_sm)
-            tw, th = tb[2] - tb[0], tb[3] - tb[1]
-            draw.rectangle((right_x + 3, cy_top + 3, right_x + tw + 16, cy_top + th + 13), fill="#111111")
-            draw.text((right_x + 9, cy_top + 7), tag, fill=col, font=font_sm)
 
-        out_path = out_dir / f"{path.stem}_inspect.jpg"
+            def _paste_labeled(tile_im, x_pos, tag_text):
+                card.paste(tile_im, (x_pos, cy_top))
+                draw.rectangle(
+                    (x_pos, cy_top, x_pos + tile_im.width - 1, cy_top + tile_im.height - 1),
+                    outline=col,
+                    width=3,
+                )
+                tb = draw.textbbox((0, 0), tag_text, font=font_sm)
+                tw, th = tb[2] - tb[0], tb[3] - tb[1]
+                draw.rectangle((x_pos + 3, cy_top + 3, x_pos + tw + 16, cy_top + th + 13), fill="#111111")
+                draw.text((x_pos + 9, cy_top + 7), tag_text, fill=col, font=font_sm)
+
+            if before_im is not None:
+                _paste_labeled(before_crops[idx], right_x, f"#{idx + 1} BEFORE  L={before_sharpness[idx]}")
+                _paste_labeled(crop_im, right_x + crop_sz + pair_gap, f"#{idx + 1} AFTER  L={lap_v}")
+            else:
+                _paste_labeled(crop_im, right_x, f"#{idx + 1}  1:1  L={lap_v}")
+
+        suffix = "_compare_inspect.jpg" if before_im is not None else "_inspect.jpg"
+        out_path = out_dir / f"{path.stem}{suffix}"
         card.save(out_path, quality=92, icc_profile=_srgb_icc())
         entry: dict[str, object] = {
             "file": path.name,
@@ -615,11 +696,21 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             "p99.5": p995,
             "hi_pct": hi_pct,
             "lo_pct": lo_pct,
+            "shadow_rgb": shadow_rgb,
+            "shadow_b_minus_r": shadow_br,
             "corner_black": corner_black,
             "sharpness_L": sharpness,
+            "crop_rgb": crop_rgbs,
             "points": pts,
             "card": str(out_path),
         }
+        if before_path is not None and before_im is not None:
+            entry["compare_source"] = before_path.name
+            entry["compare_size"] = list(before_im.size)
+            entry["before_sharpness_L"] = before_sharpness
+            entry["before_crop_rgb"] = before_rgbs
+            if compare_mismatch_warning:
+                entry["compare_mismatch_warning"] = compare_mismatch_warning
         if low_res_warning:
             entry["low_res_warning"] = low_res_warning
         summary.append(entry)
@@ -629,7 +720,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Subcommand 3: sheet (contact / compare / grid)
+# Subcommand 3: sheet (contact / compare / grid / level)
 # ---------------------------------------------------------------------------
 
 def _build_contact_sheets(files: list[Path], out: Path, cols: int, tile: int, max_per_sheet: int) -> list[str]:
@@ -673,33 +764,193 @@ def _build_contact_sheets(files: list[Path], out: Path, cols: int, tile: int, ma
     return saved
 
 
-def _build_compare_strip(files: list[Path], out: Path, target_h: int, labels: list[str]) -> str:
+def _build_compare_sheet(files: list[Path], out: Path, tile: int, labels: list[str], cols: int) -> str:
     Image, _, ImageDraw, _, _ = _require_pil()
     font = _load_font(20)
     pad = 14
-    header_h = 36
-    resized = []
-    for path in files:
-        im, _ = _open_image_any(path)
-        scale = target_h / im.height
-        new_w = max(1, int(round(im.width * scale)))
-        resized.append(im.resize((new_w, target_h), Image.Resampling.LANCZOS))
+    header_h = 34
 
-    total_w = pad + sum(im.width + pad for im in resized)
-    total_h = header_h + target_h + pad * 2
-    canvas = Image.new("RGB", (total_w, total_h), "#1b1c1e")
-    draw = ImageDraw.Draw(canvas)
+    if cols <= 0:
+        # Classic single horizontal strip matched by height
+        resized = []
+        for path in files:
+            im, _ = _open_image_any(path)
+            scale = tile / im.height
+            new_w = max(1, int(round(im.width * scale)))
+            resized.append(im.resize((new_w, tile), Image.Resampling.LANCZOS))
 
-    cur_x = pad
-    for idx, (im, path) in enumerate(zip(resized, files)):
-        lbl = labels[idx] if idx < len(labels) and labels[idx] else path.stem
-        draw.text((cur_x + 4, 8), lbl, fill="#f2f2f2", font=font)
-        canvas.paste(im, (cur_x, header_h + pad))
-        cur_x += im.width + pad
+        total_w = pad + sum(im.width + pad for im in resized)
+        total_h = header_h + tile + pad * 2
+        canvas = Image.new("RGB", (total_w, total_h), "#1b1c1e")
+        draw = ImageDraw.Draw(canvas)
+
+        cur_x = pad
+        for idx, (im, path) in enumerate(zip(resized, files)):
+            lbl = labels[idx] if idx < len(labels) and labels[idx] else path.stem
+            draw.text((cur_x + 4, 8), lbl, fill="#f2f2f2", font=font)
+            canvas.paste(im, (cur_x, header_h + pad))
+            cur_x += im.width + pad
+    else:
+        # Multi-column labeled moodboard / comparison grid (e.g. --cols 2 for 2x2)
+        rows = math.ceil(len(files) / cols)
+        cell_w = tile
+        cell_h = int(round(tile * 0.68))
+        total_w = pad + cols * (cell_w + pad)
+        total_h = pad + rows * (header_h + cell_h + pad)
+        canvas = Image.new("RGB", (total_w, total_h), "#1b1c1e")
+        draw = ImageDraw.Draw(canvas)
+
+        for idx, path in enumerate(files):
+            r, c = divmod(idx, cols)
+            x = pad + c * (cell_w + pad)
+            y = pad + r * (header_h + cell_h + pad)
+            im, _ = _open_image_any(path)
+            im.thumbnail((cell_w, cell_h), Image.Resampling.LANCZOS)
+            lbl = labels[idx] if idx < len(labels) and labels[idx] else path.stem
+            draw.text((x + 4, y + 4), lbl[:44], fill="#f2f2f2", font=font)
+            ox = x + (cell_w - im.width) // 2
+            oy = y + header_h + (cell_h - im.height) // 2
+            canvas.paste(im, (ox, oy))
 
     out.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out, quality=93, icc_profile=_srgb_icc())
     return str(out)
+
+
+def _estimate_horizon_tilt(im) -> dict[str, object]:
+    """Estimate dominant near-horizontal line tilt via pure-NumPy Radon shear projection.
+
+    Positive angle = right side lower than left (rotate CCW to level).
+    Negative angle = left side lower than right (rotate CW to level).
+    """
+    Image, _, _, _, _ = _require_pil()
+    np = _require_numpy()
+
+    work = im.copy()
+    if max(work.size) > 960:
+        work.thumbnail((960, 960), Image.Resampling.LANCZOS)
+    if work.width < 20 or work.height < 20:
+        return {"estimated_tilt_deg": 0.0, "direction": "inconclusive", "confidence": 0.0}
+
+    arr = np.asarray(work, dtype=np.float32)
+    gray = 0.2126 * arr[:, :, 0] + 0.7152 * arr[:, :, 1] + 0.0722 * arr[:, :, 2]
+
+    # 1D horizontal box blur suppresses foliage/ripple speckles while keeping horizons & shorelines sharp
+    k = 11
+    cs = np.cumsum(np.pad(gray, ((0, 0), (1, 0)), mode="constant"), axis=1)
+    hblur = (cs[:, k:] - cs[:, :-k]) / float(k)
+
+    gy = np.abs(hblur[2:, 1:-1] - hblur[:-2, 1:-1])
+    gx = np.abs(hblur[1:-1, 2:] - hblur[1:-1, :-2])
+    horiz = np.where(gy > gx * 2.0, gy, 0.0)
+    nz = horiz[horiz > 2.0]
+    if nz.size < 40:
+        return {"estimated_tilt_deg": 0.0, "direction": "inconclusive", "confidence": 0.0}
+
+    thresh = max(float(np.percentile(nz, 85.0)), float(nz.max()) * 0.15)
+    ey, ex = np.nonzero(horiz >= thresh)
+    if ey.size < 30:
+        return {"estimated_tilt_deg": 0.0, "direction": "inconclusive", "confidence": 0.0}
+
+    # Keep the strongest horizontal-edge pixels instead of blind spatial striding
+    if ey.size > 20000:
+        flat_w = horiz[ey, ex]
+        top_idx = np.argpartition(flat_w, -20000)[-20000:]
+        ey, ex = ey[top_idx], ex[top_idx]
+
+    ew = horiz[ey, ex].astype(np.float64)
+    ey_f = ey.astype(np.float64)
+    ex_c = ex.astype(np.float64) - (hblur.shape[1] * 0.5)
+
+    def _score(deg: float) -> float:
+        shifted = np.rint(ey_f - ex_c * math.tan(math.radians(deg))).astype(np.int32)
+        shifted -= int(shifted.min())
+        proj = np.bincount(shifted, weights=ew)
+        return float(np.dot(proj, proj))
+
+    coarse_angles = [round(-5.0 + 0.25 * i, 2) for i in range(41)]
+    coarse_scores = [_score(a) for a in coarse_angles]
+    best_i = int(np.argmax(coarse_scores))
+    best_coarse = coarse_angles[best_i]
+
+    fine_angles = [round(best_coarse - 0.35 + 0.05 * i, 2) for i in range(15)]
+    fine_scores = [_score(a) for a in fine_angles]
+    best_f = int(np.argmax(fine_scores))
+    est = float(fine_angles[best_f])
+    peak = fine_scores[best_f]
+    median = float(np.median(coarse_scores))
+    peak_ratio = peak / (median + 1e-9)
+    conf = round(min(1.0, max(0.0, (peak_ratio - 1.15) / 1.5)), 3)
+
+    if conf < 0.15:
+        return {"estimated_tilt_deg": 0.0, "direction": "inconclusive", "confidence": conf}
+
+    est = round(est, 2)
+    if abs(est) < 1e-6:
+        est = 0.0
+    if abs(est) < 0.08:
+        direction = "level"
+    elif est > 0:
+        direction = f"right_low (rotate CCW {abs(est):.2f} deg)"
+    else:
+        direction = f"left_low (rotate CW {abs(est):.2f} deg)"
+    return {
+        "estimated_tilt_deg": est,
+        "direction": direction,
+        "confidence": conf,
+    }
+
+
+def _build_level_guide(path: Path, out: Path, max_side: int) -> tuple[str, dict[str, object]]:
+    Image, _, ImageDraw, _, _ = _require_pil()
+    im, _ = _open_image_any(path)
+    tilt = _estimate_horizon_tilt(im)
+
+    if max(im.size) > max_side:
+        im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    im = im.convert("RGBA")
+    w, h = im.size
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    font = _load_font(16)
+
+    # Fine horizontal guide lines every 5% + vertical guides every 20%
+    for step in range(1, 20):
+        frac = step / 20.0
+        y = int(round(h * frac))
+        if step == 10:
+            col, width = (255, 210, 70, 210), 2
+        elif step % 2 == 0:
+            col, width = (80, 220, 255, 160), 1
+        else:
+            col, width = (255, 255, 255, 85), 1
+        draw.line([(0, y), (w, y)], fill=col, width=width)
+
+    for frac in (0.2, 0.4, 0.5, 0.6, 0.8):
+        x = int(round(w * frac))
+        col = (255, 210, 70, 150) if frac == 0.5 else (255, 255, 255, 90)
+        draw.line([(x, 0), (x, h)], fill=col, width=1)
+
+    line1 = f"LEVEL GUIDE  |  {path.name}"
+    line2 = f"est_tilt={tilt['estimated_tilt_deg']:+.2f} deg ({tilt['direction']}, conf={tilt['confidence']})"
+    single = f"{line1}  |  {line2}"
+    tb = draw.textbbox((0, 0), single, font=font)
+    if tb[2] + 24 <= w:
+        draw.rectangle((0, 0, tb[2] + 24, tb[3] + 16), fill=(15, 16, 18, 205))
+        draw.text((12, 7), single, fill=(255, 224, 120, 255), font=font)
+    else:
+        tb1 = draw.textbbox((0, 0), line1, font=font)
+        tb2 = draw.textbbox((0, 0), line2, font=font)
+        bw = min(w, max(tb1[2], tb2[2]) + 24)
+        bh = (tb1[3] - tb1[1]) + (tb2[3] - tb2[1]) + 24
+        draw.rectangle((0, 0, bw, bh), fill=(15, 16, 18, 205))
+        draw.text((12, 7), line1, fill=(255, 224, 120, 255), font=font)
+        draw.text((12, (tb1[3] - tb1[1]) + 14), line2, fill=(235, 235, 235, 255), font=font)
+
+    merged = Image.alpha_composite(im, overlay).convert("RGB")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    merged.save(out, quality=92, icc_profile=_srgb_icc())
+    return str(out), tilt
 
 
 def _build_coord_grid(path: Path, out: Path, max_side: int) -> str:
@@ -742,21 +993,29 @@ def cmd_sheet(args: argparse.Namespace) -> int:
         return 1
 
     out = Path(args.out)
-    default_tiles = {"contact": 560, "compare": 960, "grid": 1400}
+    default_tiles = {"contact": 560, "compare": 960, "grid": 1400, "level": 1400}
     tile = args.tile if args.tile is not None else default_tiles[args.mode]
 
     if args.mode == "contact":
-        saved = _build_contact_sheets(files, out, args.cols, tile, args.max_per_sheet)
+        cols = max(1, args.cols if args.cols is not None else 4)
+        saved = _build_contact_sheets(files, out, cols, tile, max(1, args.max_per_sheet))
         print(json.dumps({"mode": "contact", "count": len(files), "outputs": saved}, ensure_ascii=False, indent=2))
     elif args.mode == "compare":
+        cols = args.cols if args.cols is not None else 0
+        cmp_tile = args.tile if args.tile is not None else (640 if cols >= 1 else 960)
         labels = [s.strip() for s in args.labels.split(",")] if args.labels else []
-        saved = _build_compare_strip(files, out, tile, labels)
-        print(json.dumps({"mode": "compare", "count": len(files), "output": saved}, ensure_ascii=False, indent=2))
+        saved = _build_compare_sheet(files, out, cmp_tile, labels, cols)
+        print(json.dumps({"mode": "compare", "count": len(files), "cols": cols, "output": saved}, ensure_ascii=False, indent=2))
     elif args.mode == "grid":
         if len(files) > 1:
             print(f"[WARN] grid mode processes only the first image: {files[0].name}", file=sys.stderr)
         saved = _build_coord_grid(files[0], out, max(tile, 1200))
         print(json.dumps({"mode": "grid", "source": files[0].name, "output": saved}, ensure_ascii=False, indent=2))
+    elif args.mode == "level":
+        if len(files) > 1:
+            print(f"[WARN] level mode processes only the first image: {files[0].name}", file=sys.stderr)
+        saved, tilt = _build_level_guide(files[0], out, max(tile, 1200))
+        print(json.dumps({"mode": "level", "source": files[0].name, "output": saved, **tilt}, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -831,6 +1090,8 @@ def _encode_image(im, fmt: str, quality: int, srgb_icc: bytes, exif_bytes: bytes
             "optimize": True,
             "icc_profile": srgb_icc,
         }
+        if quality >= 95:
+            kwargs["subsampling"] = 0
         if exif_bytes:
             kwargs["exif"] = exif_bytes
         im.save(buf, **kwargs)
@@ -890,16 +1151,26 @@ def cmd_deliver(args: argparse.Namespace) -> int:
                 data = _encode_image(im, args.format, quality, srgb_icc, exif_bytes)
 
         dst.write_bytes(data)
-        results.append({
+        qa: dict[str, object] | None = None
+        try:
+            np = _require_numpy()
+            qa = _exposure_and_cast_stats(np.asarray(im, dtype=np.uint8))
+        except SystemExit:
+            qa = None
+        entry: dict[str, object] = {
             "source": path.name,
             "output": str(dst),
             "size": list(im.size),
             "bytes": len(data),
             "quality": quality if args.format in ("jpg", "webp") else None,
+            "subsampling": "4:4:4" if (args.format == "jpg" and quality >= 95) else None,
             "color_space": "sRGB",
             "gps_stripped": gps_stripped,
             "status": "ok",
-        })
+        }
+        if qa is not None:
+            entry["qa"] = qa
+        results.append(entry)
 
     print(json.dumps(results, ensure_ascii=False, indent=2))
     return 0 if any(r["status"] in ("ok", "skipped") for r in results) else 1
@@ -923,19 +1194,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_prev.add_argument("--overwrite", action="store_true", help="Overwrite existing preview files.")
     p_prev.set_defaults(func=cmd_preview)
 
-    p_insp = sub.add_parser("inspect", help="Generate 1:1 sharpness & exposure verification cards.")
+    p_insp = sub.add_parser("inspect", help="Generate 1:1 sharpness, exposure, shadow-cast & Before/After cards.")
     p_insp.add_argument("inputs", nargs="+", help="Image/RAW file(s) or directory.")
     p_insp.add_argument("--out", required=True, help="Output directory for inspection cards.")
     p_insp.add_argument("--crop-size", type=int, default=380, help="Pixel size of each 1:1 crop square (default: 380).")
     p_insp.add_argument("--points", default="auto", help="'auto' or normalized coords like '0.5,0.5;0.3,0.4;0.7,0.6'.")
+    p_insp.add_argument("--compare", default="", help="Optional original/before image path for side-by-side 1:1 Before|After crops.")
     p_insp.set_defaults(func=cmd_inspect)
 
-    p_sheet = sub.add_parser("sheet", help="Create contact sheets, side-by-side comparisons, or 10%% crop grids.")
+    p_sheet = sub.add_parser("sheet", help="Create contact sheets, comparisons (strip/grid), 10%% crop grids, or level guides.")
     p_sheet.add_argument("inputs", nargs="+", help="Image/RAW file(s) or directory.")
     p_sheet.add_argument("--out", required=True, help="Output JPEG path.")
-    p_sheet.add_argument("--mode", choices=["contact", "compare", "grid"], default="contact")
-    p_sheet.add_argument("--cols", type=int, default=4, help="Columns for contact mode (default: 4).")
-    p_sheet.add_argument("--tile", type=int, default=None, help="Tile width/height px (defaults: contact=560, compare=960, grid=1400).")
+    p_sheet.add_argument("--mode", choices=["contact", "compare", "grid", "level"], default="contact")
+    p_sheet.add_argument("--cols", type=int, default=None, help="Columns (contact default: 4; compare default: 0=strip, e.g. 2 for 2x2 grid).")
+    p_sheet.add_argument("--tile", type=int, default=None, help="Tile width/height px (defaults: contact=560, compare=960, grid/level=1400).")
     p_sheet.add_argument("--max-per-sheet", type=int, default=16, help="Max images per contact sheet page (default: 16).")
     p_sheet.add_argument("--labels", default="", help="Comma-separated labels for compare mode.")
     p_sheet.set_defaults(func=cmd_sheet)
