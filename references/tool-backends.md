@@ -1,17 +1,21 @@
 # Local Tool Probing & Editing Backends
 
 Always adapt to the software the photographer already owns before asking them
-to install anything new. Never silently download or install software or MCP
-servers—probe first, report clearly, and let the user choose.
+to install anything new. Never silently download or install software, MCP
+servers, or third-party packages (`pip`, `uv`, `npm`)—probe first, report
+clearly, and let the user choose.
 
 ## 1. Environment Probe Priority
 
-0. **Check saved `env.md` first**: Load `~/.config/photo-darkroom/env.md`
-   (global) and overlay `<workspace>/.photo-darkroom/env.md` (project override)
-   when present. If a primary editor, film tool, and directories are already
-   saved and valid, reuse them directly without re-probing. Only re-run the
-   probe when both are unset, a saved path stops working, or the user asks to
-   switch tools.
+0. **Check saved `tools.md` first**: Load `~/.config/photo-darkroom/tools.md`
+   (global) and overlay `<workspace>/.photo-darkroom/tools.md` (project
+   override) when present—do this at the **start of Stage 2** (before reference
+   search) so recorded search fallbacks and UI notes take effect immediately.
+   Reuse valid entries without re-probing. Whenever objective machine facts
+   change (e.g., editor upgraded/moved, search tool fails and falls back to
+   local browser/APIs, or an MCP UI quirk is noted), auto-sync `tools.md` and
+   note the update in one line. Installing any new software, MCP, or package
+   still requires explicit user confirmation first.
 
 Run this lightweight check before starting Stage 2b on a new machine:
 
@@ -24,28 +28,39 @@ Run this lightweight check before starting Stage 2b on a new machine:
    - **Capture One**: `CaptureOne.exe` / `/Applications/Capture One*`
    - **Darktable**: `darktable-cli`, `darktable`, `darktable-mcp`
    - **RawTherapee**: `rawtherapee-cli`
-3. **Confirm & persist**:
-   - Pro software installed + no MCP -> propose the matching lightweight bridge
-     below (or ask if they want to add an MCP).
-   - No pro software installed (or user wants fully headless batch RAW grading)
-     -> recommend installing free, cross-platform **Darktable** as fallback.
-   - Once the user confirms their preferred editor, film-emulation tool, clutter
-     removal tool, and working/export directories, save them to `env.md` (**never
-     edit `SKILL.md`**): write to `<workspace>/.photo-darkroom/env.md` for a
-     project-level skill install, or `~/.config/photo-darkroom/env.md` for a
-     global install (fall back to the workspace path if `$HOME/.config/` is
-     blocked by a sandbox).
+3. **Confirm & persist (Single- vs. Dual-Engine Routing)**:
+   - **Lightroom Classic / Capture One installed** -> use as unified RAW +
+     grading engine (propose matching MCP if helpful).
+   - **Photoshop + Darktable both installed (no LrC/C1)** -> recommend
+     **dual-engine synergy**: Darktable (`darktable-mcp` or `darktable-cli`)
+     handles 32-bit float scene-referred RAW decoding, straightening, base
+     tone/color (`AgX`/`Sigmoid`), and SpektraFilm film emulation (saving
+     lightweight history JSON/style and exporting a 16-bit TIFF master);
+     Photoshop handles only localized masking, native Adjustment Layers, and
+     complex object removal when needed.
+   - **Photoshop only** -> pair standard Adobe `.xmp` sidecars for RAW base
+     recovery/straightening with Photoshop native Adjustment Layers (or ask if
+     they want to add Darktable for headless 32-bit RAW).
+   - **No pro software installed** (or user wants fully headless batch RAW
+     grading) -> recommend installing free, cross-platform **Darktable**.
+   - Once the user confirms their preferred editor(s), film-emulation tool,
+     clutter removal tool, and working/export directories, save them to
+     `tools.md` (**never edit `SKILL.md`**): write to
+     `<workspace>/.photo-darkroom/tools.md` for a project-level skill install,
+     or `~/.config/photo-darkroom/tools.md` for a global install (fall back to
+     the workspace path if `$HOME/.config/` is blocked by a sandbox).
 
-### `env.md` Template
+### `tools.md` Template
 
 ```markdown
-# Photo Darkroom — Local Environment
+# Photo Darkroom — Local Tools & Workspace
 
 - Primary editor / MCP: (unset)
 - Film emulation tool / presets dir: (unset)
 - Clutter removal tool: (unset)
+- Reference search route: (unset)
 - Preferred photo workspace / export dirs: (unset)
-- Machine notes: (unset)
+- Machine & UI notes: (unset)
 ```
 
 ## 2. Backend Playbooks
@@ -55,24 +70,39 @@ Run this lightweight check before starting Stage 2b on a new machine:
 - **Best at**: Non-destructive adjustment layers (Curves, Color Balance,
   Selective Color, Color Lookup), precise local masking, blemish/object removal,
   generative fill/expand, portrait retouching.
-- **RAW / Camera Raw Reality**: Photoshop's scripting/COM DOM cannot cleanly
-  drive modal Adobe Camera Raw (ACR) dialogs for large RAW batches.
-  - **Clean synergy when only Photoshop is installed**: Write or update standard
-    **Adobe `.xmp` sidecar files** alongside RAWs (`crs:Exposure2012`,
-    `crs:Temperature`, `crs:Tint`, `crs:Highlights2012`, `crs:Shadows2012`,
-    `crs:Whites2012`, `crs:Blacks2012`, `crs:ToneCurvePV2012`,
-    `crs:HueAdjustment*`, `crs:SaturationAdjustment*`, `crs:LuminanceAdjustment*`,
-    `crs:CropTop/Left/Bottom/Right`) for non-destructive RAW base development—
-    Photoshop ACR and Lightroom Classic read `.xmp` natively (use
-    `scripts/photo_meta.py xmp write` to merge ratings and CRS fields safely
-    without clobbering existing edits)—then use Photoshop
-    MCP or ExtendScript for layered color finishing, local masking, cleanup, and
-    export.
+- **Non-Destructive Layer Guardrails**:
+  - **Check MCP tool semantics before calling**: Some community Photoshop MCP
+    adjustment tools (e.g., direct `brightness_contrast`, `hue_saturation`, or
+    `auto_levels`) mutate pixels destructively instead of creating Adjustment
+    Layers. Prefer tools or ExtendScript (`ActionManager`) that create genuine
+    editable Adjustment Layers with feathered/gradient masks.
+  - **No fake raster-diff PSDs**: Never bake offline pixel edits into stacked
+    full-resolution `Linear Light` (`127.5 + delta * 0.5`) raster layers to
+    impersonate a non-destructive PSD—this bloats files to 300–900 MB while
+    removing parameter editability.
+  - **No destructive flattening on refinement**: When refining an existing
+    layered PSD, add new Adjustment Layers or non-destructive retouch layers on
+    a copy; never call `flatten()` before applying curves/sharpening.
+- **Dual-Engine Handoff (Darktable -> Photoshop)**:
+  - When Darktable is also installed (without LrC/C1), do RAW decoding,
+    horizon straightening, base tone/color, and SpektraFilm emulation in
+    Darktable first, export a 16-bit TIFF (`tiff/bpp=16`, explicit color
+    profile), and open that master in Photoshop only for native Adjustment
+    Layers or localized retouching.
+- **RAW / Camera Raw Reality (Photoshop-Only Machines)**: Photoshop's
+  scripting/COM DOM cannot cleanly drive modal Adobe Camera Raw (ACR) dialogs
+  for large RAW batches.
+  - **Mandatory `.xmp` first**: Never open a raw `.NEF`/`.ARW`/`.CR2` directly
+    through Photoshop MCP without first writing shadow/highlight/WB/straighten
+    parameters into its Adobe `.xmp` sidecar via `scripts/photo_meta.py xmp
+    write` (opening bare RAW with default ACR routinely crushes shadows before
+    grading even starts). Then use Photoshop MCP or ExtendScript for native
+    Adjustment Layers, local masking, cleanup, and export.
   - **Batch RAW transparency**: If the user needs 20+ RAWs batch-graded
     headlessly without desktop popups, explain this trade-off candidly and offer
     Lightroom Classic or Darktable fallback.
 - **Popular open-source MCP options** (suggest only if user wants MCP control):
-  - Cross-platform / ExtendScript: `adobe-mcp-photoshop`
+  - Cross-platform / ExtendScript: `@alisaitteke/photoshop-mcp`, `adobe-mcp-photoshop`
   - Windows COM (Python): `photoshop-python-api-mcp-server`
   - macOS: `kathan3009/photoshop-mcp`
 
@@ -117,6 +147,20 @@ Run this lightweight check before starting Stage 2b on a new machine:
      same `--configdir` while MCP holds `data.db.lock`. Check `tiff/bpp`
      (switch to `16` when exporting masters for heavy Photoshop retouching).
 
+### Scripted Pixel Processing Fallback (Python / OpenCV — Opt-In Only)
+
+- **Default rule**: Do **not** silently replace real photo engines with
+  hand-coded Python/OpenCV tone curves, RGB channel math, or manual rectangular
+  copy-paste patching. `scripts/photo_kit.py` is for read-only inspection,
+  comparison sheets, and delivery—not RAW grading.
+- **When permitted**: Only when no real photo engine can achieve a specific
+  algorithmic look or fix **and the user explicitly approves** using a scripted
+  fallback (including any package installation such as `rawpy` or `opencv`).
+- **Output discipline**: Save the exact reproducible script alongside the
+  rendered output/master. **Never** pack Python-rendered diffs into stacked
+  full-resolution `Linear Light` bitmap layers to impersonate a native layered
+  Photoshop PSD.
+
 ## 3. Film Emulation, Presets & 3D LUTs (SpektraFilm-First)
 
 Most photographers do not have film packs pre-installed. Follow a 3-step loop:
@@ -125,7 +169,7 @@ Most photographers do not have film packs pre-installed. Follow a 3-step loop:
 2. **Offer guided installation if missing**: Recommend the cleanest open-source
    option matching the user's editor below. Always get explicit user
    confirmation before downloading or installing anything, then record the
-   installed tool/directory in `env.md`.
+   installed tool/directory in `tools.md`.
 3. **Apply non-destructively & verify**: Check rendered pixels and compare
    honestly against clean digital grading (`AgX` / `Sigmoid`).
 
@@ -152,9 +196,10 @@ Most photographers do not have film packs pre-installed. Follow a 3-step loop:
 3. **Adobe Photoshop / Lightroom Classic / Capture One**:
    - **`.cube` 3D LUT bridge**: Bake custom LUTs via `spektrafilm-lut` or fetch
      pre-baked SpektraFilm `.cube` LUTs from `Norton0924/OpenSourceLuts` (154
-     open-source film LUTs). In Photoshop, apply via a non-destructive **Color
-     Lookup** adjustment layer (adjust opacity freely; add grain/halation
-     separately since 3D LUTs capture color and tone only).
+     open-source film LUTs). In Photoshop, apply via a native non-destructive
+     **Color Lookup** adjustment layer (adjust opacity freely; add grain and
+     halation separately since 3D LUTs capture color and tone only—do **not**
+     parse `.cube` files in Python to bake LUTs into raster pixels).
    - **Native Lightroom / ACR `.xmp` presets**: Offer MIT-licensed
      `peva3/EmulsionPresets` (451 `.xmp` film presets covering Portra, Gold,
      Ektar, Tri-X, Fuji Velvia/Provia/Acros/Classic Chrome, Ilford, CineStill).
@@ -186,7 +231,9 @@ Most photographers do not have film packs pre-installed. Follow a 3-step loop:
 Automated cleanup targets **small-to-moderate distractions only**. Whenever
 removal touches the primary subject boundary, requires large-scale background
 reconstruction/outpainting, or affects documentary authenticity, **ask the user
-to decide first** (keep authentic, re-crop, or retouch).
+to decide first** (keep authentic, re-crop, or retouch). Never use hand-coded
+NumPy/OpenCV rectangular copy-paste patching (`patch()`) to remove clutter—it
+reliably introduces repeating texture seams and blurred blocks.
 
 1. **Tier 1 — Micro specks & clean-background spots** (sensor dust, isolated
    specks on plain sky, water, or walls):

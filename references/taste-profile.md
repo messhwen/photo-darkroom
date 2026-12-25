@@ -37,9 +37,13 @@ signals across four compact sections (keep the whole file under ~80 lines):
      **1 exploratory direction** outside the comfort zone.
    - **Stage 2b (Grade)**: Default to the user's preferred shadow density,
      color restraint, and grain/texture baseline unless the brief overrides it.
-2. **Update only with user confirmation**: Capture updates when the user gives
-   explicit taste feedback or signs off on a favorite export in Stage 3. Propose
-   1–2 crisp lines and ask before writing.
+2. **Auto-merge on Stage 3 sign-off & report the diff**: When the user signs
+   off on a finished export and the session surfaced clear taste signals
+   (explicit preferences, repeated style corrections, or a standout approved
+   export), automatically merge 1–2 concise rules or a golden anchor into
+   `taste.md` and display the exact diff/additions at the end of the delivery
+   reply so the user can tweak or revert them effortlessly. Do not write
+   one-off experimental requests into long-term defaults.
 3. **Merge & replace, never append a diary**: Overwrite outdated preferences
    instead of piling up dated logs so the profile stays crisp and current.
 
