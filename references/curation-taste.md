@@ -75,6 +75,18 @@ Judge a photograph through four orthogonal checks rather than vague "vibe":
 | **B-/C+ (60-69)** | Usable / Special | Clean memory anchor, series transition shot, or rare moment needing heavier cleanup | Flat light, heavier crop, or dedicated PS cleanup—still no severe blur or irrecoverable clipping |
 | **D (<60)** | Reject | Missed focus/motion blur, chaotic anchorless clutter, awkward edge cuts, or inferior burst duplicate | Irreversible flaw or cleanup cost outweighs image value |
 
+### Unified `5×20` Portfolio Scoring Rubric (Stage 3 Batch Review)
+
+When scoring or ranking finished exports (portfolio blind review), break the
+100-point scale above into five equal 20-point criteria so Stage 1 tiers and
+Stage 3 scores stay consistent—always verifying `1:1` crops before scoring:
+
+1. **Subject (20)**: clear focal anchor and figure-ground separation.
+2. **Composition (20)**: gaze flow, visual weight balance, framing restraint, clean borders.
+3. **Light & Color (20)**: tonal relief, natural light physics, color hierarchy and restraint.
+4. **Technical (20)**: `1:1` focus/detail, highlight & shadow headroom, clean retouching, accurate color profile.
+5. **Expression (20)**: decisive moment, atmospheric coherence, and non-cliché distinction.
+
 ## 4. Four Grading Redlines
 
 1. **Protect natural light physics**: Keep readable Zone II-III shadow texture
@@ -83,5 +95,7 @@ Judge a photograph through four orthogonal checks rather than vague "vibe":
    edges and refine the primary anchor instead of cranking global vibrance.
 3. **Preserve organic micro-texture**: Avoid waxy denoise, crunchy halos, or
    plastic color casts on skin, sky, and water.
-4. **Lock the frame first**: Finalize straightening and crop before judging
-   global contrast, white balance, or local emphasis.
+4. **Lock geometry & aspect ratio first**: Measure horizon/vertical tilt on
+   water, shoreline, and architectural shots, keep the native aspect ratio
+   unless an alternate crop is confirmed, and verify zero black corners before
+   judging global contrast, white balance, or local emphasis.
