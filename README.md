@@ -13,14 +13,15 @@ agent supporting `SKILL.md`.
   the photo's real light, searches curated cinema/photography/fine-art archives
   for authentic reference directions, and aligns visually with the photographer.
 - **High-agency, minimal constraints**: Trust frontier model judgment; enforce
-  only the hard invariants where agents reliably fail (immutable originals,
-  `1:1` sharpness checks, visual alignment before grading, pixel-level review).
-- **Local-tool first & upgrade-safe config**: Probe and use what the
-  photographer already has (Lightroom Classic, Photoshop + `.xmp`, Capture One,
-  or connected MCPs) before falling back to open-source Darktable. Confirmed
-  machine tools (`env.md`) and personal aesthetics (`taste.md`) are stored
-  **outside `SKILL.md`** using a two-tier layout so skill updates never
-  conflict.
+  only the hard invariants where agents reliably fail (immutable & genuinely
+  non-destructive edits, `1:1` sharpness checks, locked geometry & visual
+  alignment before grading, pixel-level review).
+- **Local-tool first & dual-engine ready**: Probe and use what the
+  photographer already has (Lightroom Classic, Capture One, Darktable +
+  Photoshop dual-engine synergy, or Photoshop + `.xmp`) before recommending
+  installs. Confirmed machine tools (`tools.md`) and personal aesthetics
+  (`taste.md`) are stored **outside `SKILL.md`** using a two-tier layout so
+  skill updates never conflict.
 - **SpektraFilm-first film emulation**: Supports native Darktable `spektrafilm`
   modules, standalone headless CLIs (`spektrafilm-rs` / `spektrafilm-lut`), and
   zero-compile Photoshop/Lightroom `.cube` LUT & `.xmp` preset bridges
@@ -40,7 +41,7 @@ photo-darkroom/
 │   └── tool-backends.md            # PS/LrC/C1/Darktable, SpektraFilm & clutter removal
 └── scripts/
     ├── photo_meta.py               # Pure-stdlib EXIF scan, safe collect & XMP read/merge
-    └── photo_kit.py                # Preview, 1:1 inspect, sheet/compare/grid & sRGB deliver
+    └── photo_kit.py                # Preview, 1:1 inspect, contact/compare/grid/level & deliver
 ```
 
 ## Installation (Cross-Agent)
@@ -82,19 +83,20 @@ ln -s ~/projects/photo-darkroom ~/.claude/skills/photo-darkroom
 ln -s ~/projects/photo-darkroom ~/.codex/skills/photo-darkroom
 ```
 
-## Persistent Config (`env.md` & `taste.md`)
+## Persistent Config (`tools.md` & `taste.md`)
 
 `SKILL.md` stays strictly read-only so `git pull` upgrades never collide with
 personal settings. Both files share the same two-tier layout:
 
 ```text
 ~/.config/photo-darkroom/     # Global user defaults (for global installs)
-├── env.md                    # Editor/MCP, film tool, clutter tool, default dirs
+├── tools.md                  # Editor/MCP, film/clutter tools, search route, dirs
 └── taste.md                  # Personal anti-patterns, defaults, genre notes, anchors
 
 <workspace>/.photo-darkroom/  # Project-level install or client override
-├── env.md
-└── taste.md
+├── tools.md
+├── taste.md
+└── _work/<stem>/             # Auto-cleaned per-photo intermediates
 ```
 
 Global settings load first; project-level files overlay them when present.
@@ -125,15 +127,16 @@ python scripts/photo_meta.py xmp read ./selected
 # Extract embedded camera JPEG previews from RAW files
 python scripts/photo_kit.py preview ./raws --out ./_previews --max-size 1600
 
-# Build 1:1 pixel sharpness, exposure & corner-black cards (pass FULL-RES/RAW)
-python scripts/photo_kit.py inspect ./raws/IMG_001.NEF --out ./_inspect
+# Build 1:1 sharpness, exposure, shadow-cast & optional Before/After cards (pass FULL-RES/RAW)
+python scripts/photo_kit.py inspect ./exports/IMG_001.jpg --out ./_inspect --compare ./raws/IMG_001.NEF
 
-# Build a numbered contact sheet, Before/After comparison, or 10% crop grid
+# Build contact sheets, strip/2x2 comparisons, 10% crop grids, or horizon level guides
 python scripts/photo_kit.py sheet ./_previews --out ./_work/contact.jpg --mode contact --cols 4
-python scripts/photo_kit.py sheet before.jpg after.jpg --out ./_work/compare.jpg --mode compare
+python scripts/photo_kit.py sheet orig.jpg ref1.jpg ref2.jpg ref3.jpg --out ./_work/moodboard.jpg --mode compare --cols 2
 python scripts/photo_kit.py sheet hero.jpg --out ./_work/grid.jpg --mode grid
+python scripts/photo_kit.py sheet hero.NEF --out ./_work/level.jpg --mode level
 
-# Export color-managed sRGB, GPS-stripped, size-capped delivery copies
+# Export color-managed sRGB, GPS-stripped, QA-checked delivery copies (4:4:4 at quality>=95)
 python scripts/photo_kit.py deliver ./exports --out ./delivery --max-size 2048 --max-mb 5 --sharpen
 ```
 
