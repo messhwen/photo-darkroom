@@ -26,7 +26,7 @@ any new software, MCP server, or package.
      the output.
    Ask the user which editor(s) they want to use going forward, then save the
    confirmed choice and directories to `tools.md` (see
-   [references/config.md](./references/config.md)) so all subsequent runs keep
+   [references/config.md](./config.md)) so all subsequent runs keep
    using it consistently.
 
 ## 2. Mature MCP Servers & Backend Pitfalls
