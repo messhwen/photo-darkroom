@@ -18,16 +18,16 @@
 
 ## 工作流概览
 
-用户可以完整跑通三阶段闭环，也可以直接跳入任意阶段。每个阶段结束前都设有人工确认关卡。
+用户可以完整跑通三阶段闭环，也可以直接跳入任意阶段。低风险步骤会自动推进，仅在高影响创意决策点（确认入围原片、开放风格/明显裁切、重度精修或最终签收）暂停请用户拍板。
 
 ```mermaid
 flowchart LR
-    A["阶段 1：选图 (Curate)<br/>EXIF 扫描 / 联系表 / 1:1 合焦"] --> G1{"关卡 1<br/>确认入围原片"}
-    G1 --> B["阶段 2a：对齐 (Align)<br/>水平预检 + 真实参考图"]
-    B --> G2{"关卡 2<br/>确认风格与裁切"}
+    A["阶段 1：选图 (Curate)<br/>EXIF 扫描 / 联系表 / 1:1 合焦"] --> G1{"确认入围"}
+    G1 --> B["阶段 2a：对齐 (Align)<br/>水平预检 + 参考图 / A-B 小样"]
+    B --> G2{"开放风格或<br/>裁切确认"}
     G2 --> C["阶段 2b：修图 (Grade)<br/>无损 RAW 显影 + 精修"]
-    C --> D["阶段 3：审核 (Review)<br/>Before/After + 5 项盲审"]
-    D --> G3{"关卡 3<br/>签收与交付"}
+    C --> D["阶段 3：审核 (Review)<br/>Before/After + 5 项质检（按需盲审）"]
+    D --> G3{"签收与交付"}
 ```
 
 ## 实拍对比展示
@@ -65,11 +65,18 @@ flowchart LR
 
 链接到 `<workspace>/.agents/skills/photo-darkroom`，仅在该工作区内激活：
 
-**Windows（CMD / PowerShell，使用 `/J` 无需管理员权限）：**
+**Windows — CMD（使用 `/J` 无需管理员权限）：**
 
 ```cmd
 mkdir "D:\photo-studio\.agents\skills"
 mklink /J "D:\photo-studio\.agents\skills\photo-darkroom" "D:\project\photo-darkroom"
+```
+
+**Windows — PowerShell（使用 `Junction` 无需管理员权限）：**
+
+```powershell
+New-Item -ItemType Directory -Force "D:\photo-studio\.agents\skills" | Out-Null
+New-Item -ItemType Junction -Path "D:\photo-studio\.agents\skills\photo-darkroom" -Target "D:\project\photo-darkroom"
 ```
 
 **macOS / Linux：**
@@ -81,12 +88,22 @@ ln -s ~/projects/photo-darkroom ~/photo-studio/.agents/skills/photo-darkroom
 
 ### 全局级
 
-**Windows（CMD / PowerShell）：**
+**Windows — CMD：**
 
 ```cmd
+mkdir "%USERPROFILE%\.gemini\config\skills" "%USERPROFILE%\.claude\skills" "%USERPROFILE%\.codex\skills"
 mklink /J "%USERPROFILE%\.gemini\config\skills\photo-darkroom" "D:\project\photo-darkroom"
 mklink /J "%USERPROFILE%\.claude\skills\photo-darkroom" "D:\project\photo-darkroom"
 mklink /J "%USERPROFILE%\.codex\skills\photo-darkroom" "D:\project\photo-darkroom"
+```
+
+**Windows — PowerShell：**
+
+```powershell
+foreach ($dir in @("$env:USERPROFILE\.gemini\config\skills", "$env:USERPROFILE\.claude\skills", "$env:USERPROFILE\.codex\skills")) {
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    New-Item -ItemType Junction -Path "$dir\photo-darkroom" -Target "D:\project\photo-darkroom"
+}
 ```
 
 **macOS / Linux：**

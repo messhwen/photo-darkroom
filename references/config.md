@@ -4,7 +4,7 @@ Keep `SKILL.md` strictly read-only so upgrades never conflict. Store local
 machine facts and personal aesthetics outside the skill repository in a
 two-tier layout:
 
-- **Global defaults**: `~/.config/photo-darkroom/` (`tools.md`, `taste.md`)
+- **Global defaults**: `~/.config/photo-darkroom/` (`%USERPROFILE%\.config\photo-darkroom\` on Windows) (`tools.md`, `taste.md`)
 - **Project override**: `<workspace>/.photo-darkroom/` (`tools.md`, `taste.md`)
 
 Load global first, then overlay project-level entries so client briefs or

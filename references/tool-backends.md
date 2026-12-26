@@ -66,10 +66,14 @@ the user wants MCP control for their editor:
   `write_sidecar_files=never`, closing the session discards unexported work.
   Always export deliverables and save history JSON (`get_history`) or
   `save_style`.
-- **Geometry, locks & bit depth**: After rotation (`ashift`), tighten crop
-  inward and verify zero black corners; do not launch Darktable GUI against the
-  same `--configdir` while MCP holds `data.db.lock`; set `tiff/bpp=16` for
-  masters handed off to Photoshop.
+- **Geometry, rotation signs, locks & bit depth**: Rotation-angle sign
+  conventions differ across tools—`photo_kit.py sheet --mode level` reports
+  positive = `right_low` (rotate image CCW); Darktable `ashift` positive = CCW;
+  Adobe CRS `CropAngle` positive = crop box CW (image CCW), while UI sliders
+  and some engines invert signs. Always verify the rotated render visually.
+  After rotation (`ashift`), tighten crop inward and verify zero black corners;
+  do not launch Darktable GUI against the same `--configdir` while MCP holds
+  `data.db.lock`; set `tiff/bpp=16` for masters handed off to Photoshop.
 
 ## 3. Film Emulation Strategy
 

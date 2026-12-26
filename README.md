@@ -18,16 +18,16 @@
 
 ## Workflow
 
-Users can run the full pipeline or jump directly into any stage. Every stage ends with a human creative gate before moving forward.
+Users can run the full pipeline or jump directly into any stage. The agent proceeds autonomously on low-risk steps and pauses only for high-impact creative decisions (confirming keepers, open look/crop choices, heavy retouching, or final sign-off).
 
 ```mermaid
 flowchart LR
-    A["Stage 1: Curate<br/>EXIF scan, contact sheets, 1:1 focus"] --> G1{"Gate 1<br/>Confirm keepers"}
-    G1 --> B["Stage 2a: Align<br/>Level check + real visual references"]
-    B --> G2{"Gate 2<br/>Confirm look & crop"}
+    A["Stage 1: Curate<br/>EXIF scan, contact sheets, 1:1 focus"] --> G1{"Keepers<br/>confirm"}
+    G1 --> B["Stage 2a: Align<br/>Level check + refs / A-B looks"]
+    B --> G2{"Open look or<br/>crop confirm"}
     G2 --> C["Stage 2b: Grade<br/>Non-destructive RAW + finishing"]
-    C --> D["Stage 3: Review<br/>Before/After + blind 5-point QA"]
-    D --> G3{"Gate 3<br/>Sign-off & deliver"}
+    C --> D["Stage 3: Review<br/>Before/After + 5-point QA (optional blind pass)"]
+    D --> G3{"Sign-off<br/>& deliver"}
 ```
 
 ## Showcase
@@ -65,11 +65,18 @@ Keep one canonical clone (e.g., `D:\project\photo-darkroom` or `~/projects/photo
 
 Link into `<workspace>/.agents/skills/photo-darkroom` so the skill activates only inside that workspace:
 
-**Windows (CMD / PowerShell — no admin required with `/J`):**
+**Windows — CMD (no admin required with `/J`):**
 
 ```cmd
 mkdir "D:\photo-studio\.agents\skills"
 mklink /J "D:\photo-studio\.agents\skills\photo-darkroom" "D:\project\photo-darkroom"
+```
+
+**Windows — PowerShell (no admin required with `Junction`):**
+
+```powershell
+New-Item -ItemType Directory -Force "D:\photo-studio\.agents\skills" | Out-Null
+New-Item -ItemType Junction -Path "D:\photo-studio\.agents\skills\photo-darkroom" -Target "D:\project\photo-darkroom"
 ```
 
 **macOS / Linux:**
@@ -81,12 +88,22 @@ ln -s ~/projects/photo-darkroom ~/photo-studio/.agents/skills/photo-darkroom
 
 ### Global-Level
 
-**Windows (CMD / PowerShell):**
+**Windows — CMD:**
 
 ```cmd
+mkdir "%USERPROFILE%\.gemini\config\skills" "%USERPROFILE%\.claude\skills" "%USERPROFILE%\.codex\skills"
 mklink /J "%USERPROFILE%\.gemini\config\skills\photo-darkroom" "D:\project\photo-darkroom"
 mklink /J "%USERPROFILE%\.claude\skills\photo-darkroom" "D:\project\photo-darkroom"
 mklink /J "%USERPROFILE%\.codex\skills\photo-darkroom" "D:\project\photo-darkroom"
+```
+
+**Windows — PowerShell:**
+
+```powershell
+foreach ($dir in @("$env:USERPROFILE\.gemini\config\skills", "$env:USERPROFILE\.claude\skills", "$env:USERPROFILE\.codex\skills")) {
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    New-Item -ItemType Junction -Path "$dir\photo-darkroom" -Target "D:\project\photo-darkroom"
+}
 ```
 
 **macOS / Linux:**

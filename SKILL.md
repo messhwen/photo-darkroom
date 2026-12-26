@@ -49,7 +49,9 @@ redundant bursts.
   loading dozens of full images into context. Offload bulk scanning to visual
   subagents when your runtime supports them.
 - Verify finalists and close bursts at `1:1` (`photo_kit.py inspect` on
-  original RAW or full-resolution files).
+  original RAW or full-resolution files; for RAWs with small embedded previews
+  such as Sony `.ARW` at `1616×1080`, render full-resolution images through your
+  RAW engine first).
 - Present a concise tiered shortlist (with crop, retouch, and sequence/diptych
   notes) and let the user confirm keepers. Optionally copy confirmed RAWs (+
   `.xmp`) with `photo_meta.py collect` or stamp ratings via `photo_meta.py xmp
@@ -102,9 +104,10 @@ and search routes are reused immediately.
 Goal: Catch technical defects and aesthetic drift before delivery.
 
 - Inspect Before/After comparisons (`photo_kit.py sheet --mode compare`) and
-  `1:1` detail/shadow crops (`photo_kit.py inspect --compare <original>`)
-  against both the **original** and the **target look**, checking five
-  fundamentals:
+  `1:1` detail/shadow crops (`photo_kit.py inspect --compare <original>`, using
+  a full-res render for `<original>` when a RAW embeds a small preview such as
+  Sony `.ARW`) against both the **original** and the **target look**, checking
+  five fundamentals:
   1. **Geometry & borders**: level lines, zero black corners or edge clutter.
   2. **Tonal headroom**: clean highlights and readable Zone II–III shadow texture.
   3. **Color & shadow neutrality**: natural skin, sky, water, and shadow tint.
