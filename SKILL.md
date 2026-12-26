@@ -4,10 +4,9 @@ description: >-
   End-to-end photography culling, visual reference alignment, RAW developing,
   film emulation (SpektraFilm / LUTs / presets), retouching, and visual QA
   workflow for RAW and JPEG shoots. Use whenever the user asks to cull or
-  select photos (选片/挑片), search color or style references (找样张/参考图),
-  grade or retouch photos (修图/调色/胶片滤镜/胶片模拟) via Photoshop, Lightroom,
-  Capture One, or Darktable, or review edited exports (审片/验收). Not for
-  generating images from scratch or UI/graphic design.
+  select photos, search color or style references, grade or retouch photos via
+  Photoshop, Lightroom, Capture One, or Darktable, or review edited exports.
+  Not for generating images from scratch or UI/graphic design.
 license: MIT
 ---
 
@@ -36,7 +35,7 @@ license: MIT
    already clear and low-risk, proceed directly instead of forcing redundant
    checkpoints.
 
-## Stage 1: Curate (选图)
+## Stage 1: Curate
 
 Goal: Narrow a shoot to keepers while catching focus traps, edge clutter, and
 redundant bursts.
@@ -56,7 +55,7 @@ redundant bursts.
   `.xmp`) with `photo_meta.py collect` or stamp ratings via `photo_meta.py xmp
   write --tier`.
 
-## Stage 2: Grade & Retouch (修图)
+## Stage 2: Grade & Retouch
 
 Load saved `tools.md` first (see **External Config**) so known editors, paths,
 and search routes are reused immediately.
@@ -98,7 +97,7 @@ and search routes are reused immediately.
   boundaries in [references/tool-backends.md](./references/tool-backends.md)
   for heavier cleanup.
 
-## Stage 3: Review & Deliver (审核)
+## Stage 3: Review & Deliver
 
 Goal: Catch technical defects and aesthetic drift before delivery.
 
