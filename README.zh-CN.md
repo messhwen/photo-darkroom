@@ -32,7 +32,7 @@ flowchart LR
 
 ## 实拍对比展示
 
-以下 6 组均为相机 RAW（`.NEF`）原片直出与使用 `photo-darkroom` 无损调色精修后的成片对比：
+以下 8 组均为相机 RAW（`.NEF`）原片直出与使用 `photo-darkroom` 无损调色精修后的成片对比：
 
 <p align="center">
   <img src="./assets/before-after-showcase.jpg" alt="Photo Darkroom 原片与精修前后对比展示" width="100%" />
