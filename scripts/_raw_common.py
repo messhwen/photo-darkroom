@@ -10,6 +10,8 @@ OTHER_RAW_EXTS = {".cr3", ".raf", ".rw2"}
 RAW_EXTS = TIFF_RAW_EXTS | OTHER_RAW_EXTS
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 ALL_EXTS = RAW_EXTS | IMG_EXTS
+# Standard TIFF magic (42) plus Olympus .ORF ("RO" 0x4F52 / "RS" 0x5352)
+TIFF_MAGICS = (42, 0x4F52, 0x5352)
 
 
 def safe_float(val: object) -> float | None:

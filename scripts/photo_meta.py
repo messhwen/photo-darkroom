@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import shutil
 import struct
 import subprocess
@@ -32,6 +33,7 @@ from _raw_common import (  # noqa: E402
     IMG_EXTS,
     OTHER_RAW_EXTS,
     RAW_EXTS,
+    TIFF_MAGICS,
     TIFF_RAW_EXTS,
     clean_str,
     format_shutter,
@@ -62,6 +64,7 @@ TIER_MAP = {
     "A": (4, "Blue"),
     "B+": (3, "Yellow"),
     "B-": (2, "Purple"),
+    "C+": (2, "Purple"),
     "D": (1, "Red"),
 }
 
@@ -75,7 +78,7 @@ def _parse_tiff_exif(data: bytes) -> dict[str, object]:
         return {}
     endian = "<" if data[:2] == b"II" else ">"
     magic = struct.unpack_from(endian + "H", data, 2)[0]
-    if magic != 42:
+    if magic not in TIFF_MAGICS:
         return {}
     first_ifd = struct.unpack_from(endian + "I", data, 4)[0]
     ifd0, _ = read_tiff_ifd(data, first_ifd, endian)
@@ -199,17 +202,22 @@ def _exiftool_batch(paths: list[Path], chunk_size: int = 100) -> dict[Path, dict
 
 def _read_metadata(path: Path, exiftool_cache: dict[Path, dict[str, object]] | None = None) -> dict[str, object]:
     ext = path.suffix.lower()
-    if ext in TIFF_RAW_EXTS:
+    meta: dict[str, object] = {}
+    if ext in TIFF_RAW_EXTS or ext in (".tif", ".tiff"):
         try:
             with path.open("rb") as fh:
                 # Read up to 4 MB first; enough for IFD0/ExifIFD on virtually all RAWs
                 head = fh.read(4 * 1024 * 1024)
             meta = _parse_tiff_exif(head)
-            if not meta.get("datetime") and path.stat().st_size > len(head):
+            if not meta and path.stat().st_size > len(head):
                 meta = _parse_tiff_exif(path.read_bytes())
-            return meta
         except OSError:
-            return {}
+            meta = {}
+        if not meta and ext in RAW_EXTS:
+            if exiftool_cache is not None:
+                return exiftool_cache.get(path.resolve(), {})
+            return _exiftool_batch([path]).get(path.resolve(), {})
+        return meta
     if ext in (".jpg", ".jpeg"):
         tiff_bytes = _extract_jpeg_app1_tiff(path)
         return _parse_tiff_exif(tiff_bytes) if tiff_bytes else {}
@@ -253,18 +261,51 @@ def _collect_paths(inputs: Iterable[Path], allowed_exts: set[str], recursive: bo
     return found
 
 
-def _find_sidecar_xmp(path: Path) -> Path | None:
+def _find_all_sidecar_xmps(path: Path) -> list[Path]:
+    """Return existing sidecar XMPs: Adobe (<stem>.xmp) first, then Darktable (<filename>.xmp)."""
     parent = path.parent
-    stem_lower = path.stem.lower()
-    exact = path.with_suffix(".xmp")
-    if exact.exists():
-        return exact
+    adobe_target = f"{path.stem}.xmp".lower()
+    dt_target = f"{path.name}.xmp".lower()
+    adobe_matches: list[Path] = []
+    dt_matches: list[Path] = []
+    seen: set[Path] = set()
+
+    for exact, bucket in ((path.with_suffix(".xmp"), adobe_matches), (Path(f"{path}.xmp"), dt_matches)):
+        if exact.is_file():
+            resolved = exact.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                bucket.append(exact)
+
     try:
-        for child in parent.iterdir():
-            if child.is_file() and child.suffix.lower() == ".xmp" and child.stem.lower() == stem_lower:
-                return child
+        for child in sorted(parent.iterdir()):
+            if not child.is_file() or child.suffix.lower() != ".xmp":
+                continue
+            name_lower = child.name.lower()
+            resolved = child.resolve()
+            if resolved in seen:
+                continue
+            if name_lower == adobe_target:
+                seen.add(resolved)
+                adobe_matches.append(child)
+            elif name_lower == dt_target:
+                seen.add(resolved)
+                dt_matches.append(child)
     except OSError:
+        pass
+    return adobe_matches + dt_matches
+
+
+def _find_sidecar_xmp(path: Path, *, include_darktable: bool = True) -> Path | None:
+    candidates = _find_all_sidecar_xmps(path)
+    if not candidates:
         return None
+    if include_darktable:
+        return candidates[0]
+    adobe_target = f"{path.stem}.xmp".lower()
+    for cand in candidates:
+        if cand.name.lower() == adobe_target:
+            return cand
     return None
 
 
@@ -283,12 +324,50 @@ def cmd_scan(args: argparse.Namespace) -> int:
     dt_by_stem: dict[str, datetime] = {}
 
     other_raws = [p for p in paths if p.suffix.lower() in OTHER_RAW_EXTS]
-    exiftool_cache = _exiftool_batch(other_raws) if other_raws else {}
+    has_exiftool = shutil.which("exiftool") is not None
+    if other_raws and not has_exiftool:
+        print(
+            "[WARN] exiftool not found on PATH; metadata for .cr3/.raf/.rw2 files will be empty until exiftool is installed.",
+            file=sys.stderr,
+        )
+    exiftool_cache = _exiftool_batch(other_raws) if (other_raws and has_exiftool) else {}
 
+    # Pre-read metadata so TIFF RAWs that fail pure-stdlib parsing can batch-fallback to exiftool.
+    meta_by_path: dict[Path, dict[str, object]] = {}
+    fallback_tiffs: list[Path] = []
+    for p in paths:
+        ext = p.suffix.lower()
+        if ext in TIFF_RAW_EXTS or ext in (".tif", ".tiff"):
+            try:
+                with p.open("rb") as fh:
+                    head = fh.read(4 * 1024 * 1024)
+                meta = _parse_tiff_exif(head)
+                if not meta and p.stat().st_size > len(head):
+                    meta = _parse_tiff_exif(p.read_bytes())
+            except OSError:
+                meta = {}
+            meta_by_path[p] = meta
+            if not meta and ext in TIFF_RAW_EXTS and has_exiftool:
+                fallback_tiffs.append(p)
+        else:
+            meta_by_path[p] = _read_metadata(p, exiftool_cache)
+
+    if fallback_tiffs:
+        exiftool_cache.update(_exiftool_batch(fallback_tiffs))
+        for p in fallback_tiffs:
+            meta_by_path[p] = exiftool_cache.get(p.resolve(), {})
+
+    # Detect bare-stem collisions across subdirectories when scanning recursively.
+    dirs_by_bare_stem: dict[str, set[str]] = {}
+    if args.recursive:
+        for p in paths:
+            dirs_by_bare_stem.setdefault(p.stem.lower(), set()).add(str(p.parent.resolve()).lower())
+
+    stem_display: dict[str, str] = {}
     for p in paths:
         ext = p.suffix.lower()
         kind = "raw" if ext in RAW_EXTS else "image"
-        meta = _read_metadata(p, exiftool_cache)
+        meta = meta_by_path[p]
         dt_str = meta.get("datetime") if isinstance(meta.get("datetime"), str) else None
         dt_obj = _parse_exif_dt(dt_str)
         focal = safe_float(meta.get("focal_mm"))
@@ -306,8 +385,14 @@ def cmd_scan(args: argparse.Namespace) -> int:
         if ev_bias is not None and abs(ev_bias) >= 2.0:
             flags.append("extreme_ev")
 
-        has_xmp = _find_sidecar_xmp(p) is not None
-        stem_key = p.stem.lower()
+        has_xmp = _find_sidecar_xmp(p, include_darktable=True) is not None
+        if args.recursive:
+            stem_key = f"{p.parent.resolve()}\0{p.stem}".lower()
+            label = f"{p.parent.name}/{p.stem}" if len(dirs_by_bare_stem.get(p.stem.lower(), ())) > 1 else p.stem
+        else:
+            stem_key = p.stem.lower()
+            label = p.stem
+        stem_display.setdefault(stem_key, label)
         stem_kinds.setdefault(stem_key, set()).add(kind)
         if dt_obj is not None and stem_key not in dt_by_stem:
             dt_by_stem[stem_key] = dt_obj
@@ -334,10 +419,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             "flags": flags,
         })
 
-    # Pairs & orphans (case-insensitive stem match)
-    stem_display: dict[str, str] = {}
-    for rec in records:
-        stem_display.setdefault(str(rec["stem"]).lower(), str(rec["stem"]))
+    # Pairs & orphans (case-insensitive stem match, directory-scoped when --recursive)
 
     pairs = sorted(stem_display[k] for k, kinds in stem_kinds.items() if "raw" in kinds and "image" in kinds)
     orphan_jpegs = sorted(
@@ -500,26 +582,30 @@ def cmd_collect(args: argparse.Namespace) -> int:
     out = Path(args.out)
     if not src.is_dir():
         sys.exit(f"[ERROR] Source directory not found: {src}")
-    if out.resolve() == src.resolve():
+    src_resolved = src.resolve()
+    out_resolved = out.resolve()
+    if out_resolved == src_resolved:
         sys.exit("[ERROR] Refusing to collect into the source directory itself.")
 
     target_stems = _load_target_stems(args)
     if not target_stems:
         sys.exit("[ERROR] No target names supplied (use --names, --from-file, or --from-dir).")
 
-    # Index source directory by lowercase stem
+    # Index source directory by lowercase stem (skipping --out when nested inside --src)
+    out_inside_src = src_resolved in out_resolved.parents
     index: dict[str, list[Path]] = {}
-    xmp_index: dict[str, Path] = {}
     iterator = src.rglob("*") if args.recursive else src.iterdir()
     for child in sorted(iterator):
         if not child.is_file():
             continue
+        if out_inside_src:
+            child_resolved = child.resolve()
+            if child_resolved == out_resolved or out_resolved in child_resolved.parents:
+                continue
         ext = child.suffix.lower()
         key = child.stem.lower()
         if ext in ALL_EXTS:
             index.setdefault(key, []).append(child)
-        elif ext == ".xmp":
-            xmp_index.setdefault(key, child)
 
     if not args.dry_run:
         out.mkdir(parents=True, exist_ok=True)
@@ -529,6 +615,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     sidecars_copied: list[str] = []
     skipped: list[str] = []
     missing: list[str] = []
+    seen_xmp_dsts: set[Path] = set()
 
     for stem in target_stems:
         key = stem.lower()
@@ -552,15 +639,19 @@ def cmd_collect(args: argparse.Namespace) -> int:
                     shutil.copy2(src_file, dst_file)
                 copied.append(src_file.name)
 
-        if not args.no_xmp and key in xmp_index:
-            xmp_src = xmp_index[key]
-            xmp_dst = out / xmp_src.name
-            if xmp_dst.exists() and not args.overwrite:
-                skipped.append(xmp_src.name)
-            else:
-                if not args.dry_run:
-                    shutil.copy2(xmp_src, xmp_dst)
-                sidecars_copied.append(xmp_src.name)
+            if not args.no_xmp:
+                for xmp_src in _find_all_sidecar_xmps(src_file):
+                    xmp_dst = out / xmp_src.name
+                    xmp_dst_key = xmp_dst.resolve()
+                    if xmp_dst_key in seen_xmp_dsts:
+                        continue
+                    seen_xmp_dsts.add(xmp_dst_key)
+                    if xmp_dst.exists() and not args.overwrite:
+                        skipped.append(xmp_src.name)
+                    else:
+                        if not args.dry_run:
+                            shutil.copy2(xmp_src, xmp_dst)
+                        sidecars_copied.append(xmp_src.name)
 
     print(json.dumps({
         "dry_run": args.dry_run,
@@ -577,11 +668,22 @@ def cmd_collect(args: argparse.Namespace) -> int:
 # Subcommand 3: xmp (read / write)
 # ---------------------------------------------------------------------------
 
-def _resolve_xmp_path(target: Path) -> Path:
+def _resolve_xmp_path(target: Path, *, for_write: bool = False) -> Path:
     if target.suffix.lower() == ".xmp":
         return target
-    existing = _find_sidecar_xmp(target)
+    existing = _find_sidecar_xmp(target, include_darktable=not for_write)
     return existing if existing is not None else target.with_suffix(".xmp")
+
+
+def _get_xmp_value(desc: ET.Element, qname: str) -> str | None:
+    attr_val = desc.attrib.get(qname)
+    if attr_val is not None:
+        return attr_val
+    el = desc.find(qname)
+    if el is not None and el.text is not None:
+        text = el.text.strip()
+        return text or None
+    return None
 
 
 def _qname(prefixed: str) -> str:
@@ -602,14 +704,14 @@ def _read_single_xmp(xmp_path: Path) -> dict[str, object]:
     if desc is None:
         return {"xmp_path": str(xmp_path), "exists": True, "rating": None, "label": None, "crs": {}}
 
-    rating_val = desc.attrib.get(f"{{{NS['xmp']}}}Rating")
+    rating_val = _get_xmp_value(desc, f"{{{NS['xmp']}}}Rating")
     rating = int(rating_val) if rating_val and rating_val.lstrip("-").isdigit() else rating_val
-    label = desc.attrib.get(f"{{{NS['xmp']}}}Label")
+    label = _get_xmp_value(desc, f"{{{NS['xmp']}}}Label")
     crs_data: dict[str, str] = {}
     for k in CRS_READ_KEYS:
-        attr_val = desc.attrib.get(f"{{{NS['crs']}}}{k}")
-        if attr_val is not None:
-            crs_data[k] = attr_val
+        val = _get_xmp_value(desc, f"{{{NS['crs']}}}{k}")
+        if val is not None:
+            crs_data[k] = val
 
     return {
         "xmp_path": str(xmp_path),
@@ -629,7 +731,7 @@ def cmd_xmp_read(args: argparse.Namespace) -> int:
                 if child.is_file() and child.suffix.lower() == ".xmp":
                     targets.append(child)
         else:
-            targets.append(_resolve_xmp_path(p))
+            targets.append(_resolve_xmp_path(p, for_write=False))
 
     if not targets:
         print("[WARN] No XMP targets found.", file=sys.stderr)
@@ -685,6 +787,9 @@ def _collect_xmp_updates(args: argparse.Namespace) -> tuple[dict[str, str], bool
 
     if args.wb is not None:
         updates[f"{{{NS['crs']}}}WhiteBalance"] = args.wb
+        has_crs = True
+    elif args.temp is not None or args.tint is not None:
+        updates[f"{{{NS['crs']}}}WhiteBalance"] = "Custom"
         has_crs = True
 
     if args.crop is not None:
@@ -751,6 +856,21 @@ def _register_existing_namespaces(xmp_path: Path) -> None:
         ET.register_namespace(pref, uri)
 
 
+def _inscribed_crop_bounds(angle_deg: float, aspect: float = 1.5) -> tuple[str, str, str, str]:
+    """Return conservative normalized inset bounds to avoid black corners after rotation."""
+    rad = math.radians(abs(angle_deg))
+    scale = 1.0 / (math.cos(rad) + max(aspect, 1.0) * math.sin(rad))
+    margin = max(0.0, min(0.45, (1.0 - scale) / 2.0))
+    return f"{margin:.6f}", f"{margin:.6f}", f"{1.0 - margin:.6f}", f"{1.0 - margin:.6f}"
+
+
+def _set_xmp_attr(desc: ET.Element, attr: str, val: str) -> None:
+    """Set attribute on rdf:Description and remove any conflicting child element."""
+    for child in list(desc.findall(attr)):
+        desc.remove(child)
+    desc.set(attr, val)
+
+
 def cmd_xmp_write(args: argparse.Namespace) -> int:
     updates, has_crs = _collect_xmp_updates(args)
     if not updates:
@@ -759,7 +879,7 @@ def cmd_xmp_write(args: argparse.Namespace) -> int:
     results = []
     for raw in args.targets:
         target = Path(raw)
-        xmp_path = _resolve_xmp_path(target)
+        xmp_path = _resolve_xmp_path(target, for_write=True)
         existed = xmp_path.exists()
 
         if existed:
@@ -780,7 +900,7 @@ def cmd_xmp_write(args: argparse.Namespace) -> int:
 
         applied: dict[str, str] = {}
         for attr, val in updates.items():
-            desc.set(attr, val)
+            _set_xmp_attr(desc, attr, val)
             short = attr
             for pref, uri in NS.items():
                 if attr.startswith(f"{{{uri}}}"):
@@ -789,28 +909,29 @@ def cmd_xmp_write(args: argparse.Namespace) -> int:
             applied[short] = val
 
         if args.angle is not None and abs(args.angle) > 1e-6 and args.crop is None:
+            left_s, top_s, right_s, bottom_s = _inscribed_crop_bounds(args.angle)
             default_bounds = (
-                ("CropLeft", "0"),
-                ("CropTop", "0"),
-                ("CropRight", "1"),
-                ("CropBottom", "1"),
+                ("CropLeft", left_s),
+                ("CropTop", top_s),
+                ("CropRight", right_s),
+                ("CropBottom", bottom_s),
             )
-            if not any(f"{{{NS['crs']}}}{k}" in desc.attrib for k, _ in default_bounds):
+            if not any(_get_xmp_value(desc, f"{{{NS['crs']}}}{k}") is not None for k, _ in default_bounds):
                 for k, v in default_bounds:
-                    desc.set(f"{{{NS['crs']}}}{k}", v)
+                    _set_xmp_attr(desc, f"{{{NS['crs']}}}{k}", v)
                     applied[f"crs:{k}"] = v
 
         if has_crs:
             ver_attr = f"{{{NS['crs']}}}Version"
-            if _version_tuple(desc.attrib.get(ver_attr)) < (15, 0):
-                desc.set(ver_attr, "15.0")
+            if _version_tuple(_get_xmp_value(desc, ver_attr)) < (15, 0):
+                _set_xmp_attr(desc, ver_attr, "15.0")
                 applied["crs:Version"] = "15.0"
             pv_attr = f"{{{NS['crs']}}}ProcessVersion"
-            if pv_attr not in desc.attrib:
-                desc.set(pv_attr, "11.0")
+            if _get_xmp_value(desc, pv_attr) is None:
+                _set_xmp_attr(desc, pv_attr, "11.0")
                 applied["crs:ProcessVersion"] = "11.0"
             hs_attr = f"{{{NS['crs']}}}HasSettings"
-            desc.set(hs_attr, "True")
+            _set_xmp_attr(desc, hs_attr, "True")
             applied["crs:HasSettings"] = "True"
 
         if not args.dry_run:
@@ -896,7 +1017,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_xw.add_argument("--clarity", type=int, default=None)
     p_xw.add_argument("--texture", type=int, default=None)
     p_xw.add_argument("--crop", default=None, help="Normalized 'left,top,right,bottom' (0.0-1.0).")
-    p_xw.add_argument("--angle", type=float, default=None, help="Crop straightening angle in degrees.")
+    p_xw.add_argument(
+        "--angle",
+        type=float,
+        default=None,
+        help="Crop straightening angle in degrees (Adobe CRS: + rotates crop box CW / image CCW; verify visually).",
+    )
     p_xw.add_argument("--set", action="append", default=[], help="Extra attribute 'prefix:Key=Value' (repeatable).")
     p_xw.add_argument("--dry-run", action="store_true", help="Preview XML edits without writing files.")
     p_xw.set_defaults(func=cmd_xmp_write)

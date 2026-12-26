@@ -28,11 +28,18 @@ if _SCRIPT_DIR not in sys.path:
 from _raw_common import (  # noqa: E402
     IMG_EXTS,
     RAW_EXTS,
+    TIFF_MAGICS,
     format_shutter,
     read_tiff_ifd,
     safe_float,
     safe_int,
 )
+
+# TIFF IFD0 structural tags that must not leak into JPEG/WebP EXIF APP1.
+TIFF_STRUCTURAL_TAGS = {
+    254, 255, 256, 257, 258, 259, 262, 266, 273, 277, 278,
+    279, 284, 317, 322, 323, 324, 325, 330, 513, 514,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -45,7 +52,7 @@ def _extract_tiff_largest_jpeg(data: bytes) -> tuple[bytes | None, int, dict[int
         return None, 1, {}
     endian = "<" if data[:2] == b"II" else ">"
     magic = struct.unpack_from(endian + "H", data, 2)[0]
-    if magic != 42:
+    if magic not in TIFF_MAGICS:
         return None, 1, {}
 
     first_ifd = struct.unpack_from(endian + "I", data, 4)[0]
@@ -68,13 +75,16 @@ def _extract_tiff_largest_jpeg(data: bytes) -> tuple[bytes | None, int, dict[int
             if isinstance(exif_off, int) and exif_off > 0:
                 exif_tags, _ = read_tiff_ifd(data, exif_off, endian)
 
-        start = tags.get(513)
-        length = tags.get(514)
-        if isinstance(start, int) and isinstance(length, int) and length > 4096:
-            end = start + length
-            if 0 <= start and end <= len(data) and data[start:start + 2] == b"\xff\xd8":
-                if best is None or length > len(best):
-                    best = data[start:end]
+        # Check both JPEGInterchangeFormat (513/514) and Canon .CR2-style JPEG strips (Compression=6, 273/279).
+        candidates: list[tuple[object, object]] = [(tags.get(513), tags.get(514))]
+        if tags.get(259) == 6:
+            candidates.append((tags.get(273), tags.get(279)))
+        for start, length in candidates:
+            if isinstance(start, int) and isinstance(length, int) and length > 4096:
+                end = start + length
+                if 0 <= start and end <= len(data) and data[start:start + 2] == b"\xff\xd8":
+                    if best is None or length > len(best):
+                        best = data[start:end]
 
         sub_ifds = tags.get(330)
         if isinstance(sub_ifds, int):
@@ -204,21 +214,65 @@ def _apply_orientation(im, orientation: int):
     return fn(im) if fn else im
 
 
+def _normalize_16bit_gray(im):
+    """Scale 16-bit/32-bit integer grayscale modes down to 8-bit 'L' without white clipping."""
+    icc = im.info.get("icc_profile")
+    if im.mode in ("I;16", "I;16L", "I;16B", "I;16N"):
+        out = im.convert("I").point(lambda v: v * (1.0 / 256.0), "L")
+    elif im.mode == "I":
+        out = im.point(lambda v: v * (1.0 / 256.0), "L")
+    else:
+        return im
+    if icc:
+        out.info["icc_profile"] = icc
+    return out
+
+
+def _convert_to_srgb(im):
+    Image, ImageCms, _, _, _ = _require_pil()
+    im = _normalize_16bit_gray(im)
+    src_icc = im.info.get("icc_profile")
+    if src_icc:
+        try:
+            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(src_icc))
+            dst_profile = ImageCms.createProfile("sRGB")
+            base = im.convert("RGB") if im.mode not in ("RGB", "RGBA", "CMYK", "L") else im
+            converted = ImageCms.profileToProfile(
+                base,
+                src_profile,
+                dst_profile,
+                renderingIntent=ImageCms.Intent.PERCEPTUAL,
+                outputMode="RGB",
+            )
+            if converted is not None:
+                return converted
+        except Exception:
+            pass
+    return im.convert("RGB")
+
+
 def _open_image_any(path: Path):
-    """Open either a standard raster image or a camera RAW (via embedded preview)."""
+    """Open either a standard raster image or a camera RAW (via embedded preview), converted to sRGB."""
     Image, _, _, _, _ = _require_pil()
     if path.suffix.lower() in RAW_EXTS:
         jpeg, ori, raw_exif = extract_raw_preview_bytes(path)
         im = Image.open(io.BytesIO(jpeg))
         im.load()
+        icc = im.info.get("icc_profile")
         exif = raw_exif or im.getexif()
-        im = _apply_orientation(im, ori).convert("RGB")
-        return im, exif
+        im = _apply_orientation(im, ori)
+        if icc:
+            im.info["icc_profile"] = icc
+        return _convert_to_srgb(im), exif
     with Image.open(path) as raw_im:
         raw_im.load()
+        icc = raw_im.info.get("icc_profile")
         exif = raw_im.getexif()
-        im = _apply_orientation(raw_im.copy(), 1).convert("RGB")
-    return im, exif
+        ori = safe_int(exif.get(274)) or 1
+        im = _apply_orientation(raw_im.copy(), ori)
+        if icc:
+            im.info["icc_profile"] = icc
+        return _convert_to_srgb(im), exif
 
 
 def _load_font(size: int):
@@ -228,8 +282,9 @@ def _load_font(size: int):
         r"C:\Windows\Fonts\segoeui.ttf",
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/Helvetica.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ]
     for font_path in candidates:
         if Path(font_path).exists():
@@ -250,16 +305,42 @@ def _srgb_icc() -> bytes:
 
 def _collect_files(inputs: Iterable[Path], allowed_exts: set[str]) -> list[Path]:
     found: list[Path] = []
+    seen: set[Path] = set()
     for item in inputs:
         if item.is_dir():
             for child in sorted(item.iterdir()):
                 if child.is_file() and child.suffix.lower() in allowed_exts:
-                    found.append(child)
+                    resolved = child.resolve()
+                    if resolved not in seen:
+                        seen.add(resolved)
+                        found.append(child)
         elif item.is_file():
-            found.append(item)
+            resolved = item.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                found.append(item)
         else:
             print(f"[WARN] Path not found: {item}", file=sys.stderr)
     return found
+
+
+def _unique_stem(path: Path, used: set[str]) -> str:
+    """Return a collision-free output stem for a batch of input paths."""
+    base = path.stem
+    if base.lower() not in used:
+        used.add(base.lower())
+        return base
+    ext_tag = path.suffix.lstrip(".").lower()
+    cand = f"{base}_{ext_tag}" if ext_tag else f"{base}_2"
+    if cand.lower() not in used:
+        used.add(cand.lower())
+        return cand
+    idx = 2
+    while f"{cand}_{idx}".lower() in used:
+        idx += 1
+    unique = f"{cand}_{idx}"
+    used.add(unique.lower())
+    return unique
 
 
 def _format_exif_brief(exif) -> str:
@@ -296,29 +377,36 @@ def cmd_preview(args: argparse.Namespace) -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     results = []
+    used_stems: set[str] = set()
 
     for raw_path in files:
-        dst = out_dir / f"{raw_path.stem}.jpg"
+        out_stem = _unique_stem(raw_path, used_stems)
+        dst = out_dir / f"{out_stem}.jpg"
         if dst.exists() and not args.overwrite:
             results.append({"source": raw_path.name, "output": str(dst), "status": "skipped"})
             continue
         try:
             jpeg, ori, _ = extract_raw_preview_bytes(raw_path)
-            if args.max_size > 0 or ori != 1:
-                try:
-                    Image, _, _, _, _ = _require_pil()
-                    im = Image.open(io.BytesIO(jpeg))
-                    im = _apply_orientation(im, ori).convert("RGB")
+            size_wh = None
+            try:
+                Image, _, _, _, _ = _require_pil()
+                im = Image.open(io.BytesIO(jpeg))
+                im.load()
+                icc = im.info.get("icc_profile")
+                needs_reencode = args.max_size > 0 or ori != 1 or bool(icc)
+                if needs_reencode:
+                    im = _apply_orientation(im, ori)
+                    if icc:
+                        im.info["icc_profile"] = icc
+                    im = _convert_to_srgb(im)
                     if args.max_size > 0:
                         im.thumbnail((args.max_size, args.max_size), Image.Resampling.LANCZOS)
                     im.save(dst, quality=92, icc_profile=_srgb_icc())
                     size_wh = list(im.size)
-                except SystemExit:
+                else:
                     dst.write_bytes(jpeg)
-                    size_wh = None
-            else:
+            except SystemExit:
                 dst.write_bytes(jpeg)
-                size_wh = None
             results.append({
                 "source": raw_path.name,
                 "output": str(dst),
@@ -509,8 +597,10 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     font_md = _load_font(18)
     font_sm = _load_font(15)
     summary = []
+    used_stems: set[str] = set()
 
     for path in files:
+        out_stem = _unique_stem(path, used_stems)
         im, exif = _open_image_any(path)
         w, h = im.size
         arr = np.asarray(im, dtype=np.uint8)
@@ -521,11 +611,18 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         shadow_rgb = stats["shadow_rgb"]
         shadow_br = stats["shadow_b_minus_r"]
 
-        low_res_warning = (
-            f"Input is {w}x{h} (<2000px); pass original RAW or full-res file for true 1:1 sharpness check."
-            if max(w, h) < 2000
-            else None
-        )
+        if max(w, h) < 2000:
+            if path.suffix.lower() in RAW_EXTS:
+                low_res_warning = (
+                    f"Embedded RAW preview is {w}x{h} (<2000px, common on Sony ARW / some mirrorless RAWs); "
+                    "export a full-res render via your RAW engine for true 1:1 sharpness check."
+                )
+            else:
+                low_res_warning = (
+                    f"Input is {w}x{h} (<2000px); pass original RAW or full-res file for true 1:1 sharpness check."
+                )
+        else:
+            low_res_warning = None
         compare_mismatch_warning = None
         if before_im is not None:
             bw, bh = before_im.size
@@ -626,7 +723,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                 _paste_labeled(crop_im, right_x, f"#{idx + 1}  1:1  L={lap_v}")
 
         suffix = "_compare_inspect.jpg" if before_im is not None else "_inspect.jpg"
-        out_path = out_dir / f"{path.stem}{suffix}"
+        out_path = out_dir / f"{out_stem}{suffix}"
         card.save(out_path, quality=92, icc_profile=_srgb_icc())
         entry: dict[str, object] = {
             "file": path.name,
@@ -950,12 +1047,12 @@ def cmd_sheet(args: argparse.Namespace) -> int:
     elif args.mode == "grid":
         if len(files) > 1:
             print(f"[WARN] grid mode processes only the first image: {files[0].name}", file=sys.stderr)
-        saved = _build_coord_grid(files[0], out, max(tile, 1200))
+        saved = _build_coord_grid(files[0], out, max(tile, 320))
         print(json.dumps({"mode": "grid", "source": files[0].name, "output": saved}, ensure_ascii=False, indent=2))
     elif args.mode == "level":
         if len(files) > 1:
             print(f"[WARN] level mode processes only the first image: {files[0].name}", file=sys.stderr)
-        saved, tilt = _build_level_guide(files[0], out, max(tile, 1200))
+        saved, tilt = _build_level_guide(files[0], out, max(tile, 320))
         print(json.dumps({
             "mode": "level",
             "source": files[0].name,
@@ -971,28 +1068,6 @@ def cmd_sheet(args: argparse.Namespace) -> int:
 # Subcommand 4: deliver (color-managed sRGB, GPS-stripped, size-capped export)
 # ---------------------------------------------------------------------------
 
-def _convert_to_srgb(im):
-    Image, ImageCms, _, _, _ = _require_pil()
-    src_icc = im.info.get("icc_profile")
-    if src_icc:
-        try:
-            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(src_icc))
-            dst_profile = ImageCms.createProfile("sRGB")
-            base = im.convert("RGB") if im.mode not in ("RGB", "RGBA", "CMYK", "L") else im
-            converted = ImageCms.profileToProfile(
-                base,
-                src_profile,
-                dst_profile,
-                renderingIntent=ImageCms.Intent.PERCEPTUAL,
-                outputMode="RGB",
-            )
-            if converted is not None:
-                return converted
-        except Exception:
-            pass
-    return im.convert("RGB")
-
-
 def _open_for_deliver(path: Path):
     """Open rendered raster image while preserving ICC profile and raw EXIF bytes."""
     Image, _, _, _, _ = _require_pil()
@@ -1000,7 +1075,8 @@ def _open_for_deliver(path: Path):
         raw_im.load()
         icc = raw_im.info.get("icc_profile")
         exif = raw_im.getexif()
-        im = _apply_orientation(raw_im.copy(), 1)
+        ori = safe_int(exif.get(274)) or 1
+        im = _apply_orientation(raw_im.copy(), ori)
     if icc:
         im.info["icc_profile"] = icc
     return im, exif
@@ -1012,8 +1088,13 @@ def _sanitize_exif_bytes(exif, strip_all: bool) -> tuple[bytes | None, bool]:
     try:
         if 34853 in exif:  # GPSInfo (0x8825)
             del exif[34853]
+        for tag in TIFF_STRUCTURAL_TAGS:
+            if tag in exif:
+                del exif[tag]
         if 274 in exif:  # Orientation already baked into pixels
             exif[274] = 1
+        if len(exif) == 0:
+            return None, True
         return exif.tobytes(), True
     except Exception:
         return None, True
@@ -1061,6 +1142,7 @@ def cmd_deliver(args: argparse.Namespace) -> int:
     srgb_icc = _srgb_icc()
     max_bytes = int(args.max_mb * 1024 * 1024) if args.max_mb and args.max_mb > 0 else 0
     results = []
+    used_stems: set[str] = set()
 
     for path in files:
         if path.suffix.lower() in RAW_EXTS:
@@ -1079,7 +1161,8 @@ def cmd_deliver(args: argparse.Namespace) -> int:
                 "error": f"Unsupported file extension '{path.suffix}'; expected a rendered image.",
             })
             continue
-        dst = out_dir / f"{path.stem}{args.suffix}.{args.format}"
+        out_stem = _unique_stem(path, used_stems)
+        dst = out_dir / f"{out_stem}{args.suffix}.{args.format}"
         if dst.resolve() == path.resolve():
             results.append({"source": path.name, "output": str(dst), "status": "refused_overwrite_source"})
             continue
@@ -1104,6 +1187,13 @@ def cmd_deliver(args: argparse.Namespace) -> int:
                 quality = max(65, quality - 3)
                 data = _encode_image(im, args.format, quality, srgb_icc, exif_bytes)
 
+        size_limit_exceeded = bool(max_bytes > 0 and len(data) > max_bytes)
+        if size_limit_exceeded:
+            print(
+                f"[WARN] {path.name} exceeds --max-mb={args.max_mb} even at quality={quality} ({len(data)} bytes).",
+                file=sys.stderr,
+            )
+
         dst.write_bytes(data)
         qa: dict[str, object] | None = None
         try:
@@ -1122,6 +1212,8 @@ def cmd_deliver(args: argparse.Namespace) -> int:
             "gps_stripped": gps_stripped,
             "status": "ok",
         }
+        if size_limit_exceeded:
+            entry["size_limit_exceeded"] = True
         if qa is not None:
             entry["qa"] = qa
         results.append(entry)

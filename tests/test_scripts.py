@@ -82,14 +82,16 @@ def _build_synthetic_tiff_raw(
     ev_den: int = 10,
     orientation: int = 1,
     camera: str = "Nikon Z8",
+    magic: int = 42,
+    use_cr2_strip: bool = False,
 ) -> bytes:
-    """Build a valid little-endian TIFF container mimicking a camera RAW (.NEF)."""
+    """Build a valid little-endian TIFF container mimicking a camera RAW (.NEF/.ORF/.CR2)."""
     endian = "<"
     out = bytearray()
-    out += b"II" + struct.pack(endian + "HI", 42, 8)
+    out += b"II" + struct.pack(endian + "HI", magic, 8)
 
-    # Reserve space for IFD0 (5 entries: Model, Orientation, JPEGOffset, JPEGLength, ExifIFD)
-    ifd0_count = 5
+    # Reserve space for IFD0 (5 or 6 entries)
+    ifd0_count = 6 if use_cr2_strip else 5
     ifd0_size = 2 + ifd0_count * 12 + 4
     exif_ifd_offset = 8 + ifd0_size
 
@@ -123,10 +125,16 @@ def _build_synthetic_tiff_raw(
         return struct.pack(endian + "HHII", tag, kind, num, val_or_off)
 
     ifd0 = bytearray(struct.pack(endian + "H", ifd0_count))
+    if use_cr2_strip:
+        ifd0 += _entry(259, 3, 1, 6)  # JPEG compression
     ifd0 += _entry(272, 2, len(cam_b), cam_off)
     ifd0 += _entry(274, 3, 1, orientation)
-    ifd0 += _entry(513, 4, 1, jpeg_off)
-    ifd0 += _entry(514, 4, 1, len(jpeg_bytes))
+    if use_cr2_strip:
+        ifd0 += _entry(273, 4, 1, jpeg_off)
+        ifd0 += _entry(279, 4, 1, len(jpeg_bytes))
+    else:
+        ifd0 += _entry(513, 4, 1, jpeg_off)
+        ifd0 += _entry(514, 4, 1, len(jpeg_bytes))
     ifd0 += _entry(34665, 4, 1, exif_ifd_offset)
     ifd0 += struct.pack(endian + "I", 0)
 
@@ -141,6 +149,50 @@ def _build_synthetic_tiff_raw(
 
     out += ifd0 + exif_ifd + blobs
     return bytes(out)
+
+
+def _build_uncompressed_tiff(width: int, height: int, *, orientation: int = 1, bit16_gray_val: int | None = None) -> bytes:
+    """Build a minimal uncompressed little-endian TIFF (RGB 8-bit or grayscale 16-bit)."""
+    endian = "<"
+    if bit16_gray_val is not None:
+        pixels = struct.pack(endian + f"{width * height}H", *([bit16_gray_val] * (width * height)))
+        ifd_count = 9
+        bps_val = 16
+        photometric = 1  # BlackIsZero
+        spp = 1
+        bps_off = 0
+        pix_off = 8 + 2 + ifd_count * 12 + 4
+        extra = b""
+    else:
+        pixels = bytes([80, 140, 200] * (width * height))
+        ifd_count = 9
+        photometric = 2  # RGB
+        spp = 3
+        bps_off = 8 + 2 + ifd_count * 12 + 4
+        extra = struct.pack(endian + "HHH", 8, 8, 8)
+        pix_off = bps_off + len(extra)
+        bps_val = 0
+
+    def _e(tag: int, kind: int, num: int, val_or_off: int) -> bytes:
+        if kind == 3 and num == 1:
+            return struct.pack(endian + "HHIHH", tag, kind, num, val_or_off, 0)
+        return struct.pack(endian + "HHII", tag, kind, num, val_or_off)
+
+    ifd = bytearray(struct.pack(endian + "H", ifd_count))
+    ifd += _e(256, 4, 1, width)
+    ifd += _e(257, 4, 1, height)
+    if bit16_gray_val is not None:
+        ifd += _e(258, 3, 1, bps_val)
+    else:
+        ifd += _e(258, 3, 3, bps_off)
+    ifd += _e(259, 3, 1, 1)  # Uncompressed
+    ifd += _e(262, 3, 1, photometric)
+    ifd += _e(273, 4, 1, pix_off)
+    ifd += _e(274, 3, 1, orientation)
+    ifd += _e(277, 3, 1, spp)
+    ifd += _e(279, 4, 1, len(pixels))
+    ifd += struct.pack(endian + "I", 0)
+    return b"II" + struct.pack(endian + "HI", 42, 8) + bytes(ifd) + extra + pixels
 
 
 class TestPhotoMetaCLI(unittest.TestCase):
@@ -213,7 +265,7 @@ class TestPhotoMetaCLI(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
 
     def test_xmp_write_preserves_namespaces_and_angle_enables_crop(self) -> None:
-        """Regression: rewriting Lightroom XMP keeps tiff/exif/photoshop prefixes, and --angle sets HasCrop."""
+        """Regression: rewriting Lightroom XMP keeps tiff/exif/photoshop prefixes, --angle insets crop, WB auto-sets Custom, child elements replaced."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             raw_path = root / "DSC_5000.NEF"
@@ -226,17 +278,25 @@ class TestPhotoMetaCLI(unittest.TestCase):
                 '    xmlns:tiff="http://ns.adobe.com/tiff/1.0/"\n'
                 '    xmlns:exif="http://ns.adobe.com/exif/1.0/"\n'
                 '    xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"\n'
+                '    xmlns:xmp="http://ns.adobe.com/xap/1.0/"\n'
                 '    tiff:Make="NIKON"\n'
                 '    exif:FocalLength="50/1"\n'
-                '    photoshop:SidecarForExtension="NEF"/>\n'
+                '    photoshop:SidecarForExtension="NEF">\n'
+                '    <xmp:Rating>3</xmp:Rating>\n'
+                '  </rdf:Description>\n'
                 ' </rdf:RDF>\n'
                 '</x:xmpmeta>\n',
                 encoding="utf-8",
             )
 
+            # Reading child-element xmp:Rating works before rewrite
+            pre_read = _run_cli(META_SCRIPT, "xmp", "read", str(raw_path))
+            self.assertEqual(pre_read.returncode, 0, pre_read.stderr)
+            self.assertEqual(json.loads(pre_read.stdout)[0]["rating"], 3)
+
             proc = _run_cli(
                 META_SCRIPT, "xmp", "write", str(raw_path),
-                "--tier", "S", "--exposure", "+0.35", "--angle", "1.75",
+                "--tier", "C+", "--exposure", "+0.35", "--temp", "5600", "--angle", "1.75",
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             text = xmp_path.read_text(encoding="utf-8")
@@ -244,16 +304,23 @@ class TestPhotoMetaCLI(unittest.TestCase):
             self.assertIn("exif:FocalLength=", text)
             self.assertIn("photoshop:SidecarForExtension=", text)
             self.assertNotIn("ns0:", text)
+            self.assertNotIn("<xmp:Rating>", text)
 
             read_proc = _run_cli(META_SCRIPT, "xmp", "read", str(raw_path))
             self.assertEqual(read_proc.returncode, 0, read_proc.stderr)
             entry = json.loads(read_proc.stdout)[0]
-            self.assertEqual(entry["rating"], 5)
-            self.assertEqual(entry["label"], "Green")
+            self.assertEqual(entry["rating"], 2)
+            self.assertEqual(entry["label"], "Purple")
+            self.assertEqual(entry["crs"]["WhiteBalance"], "Custom")
             self.assertEqual(entry["crs"]["HasCrop"], "True")
             self.assertEqual(entry["crs"]["CropAngle"], "1.7500")
-            self.assertEqual(entry["crs"]["CropLeft"], "0")
-            self.assertEqual(entry["crs"]["CropRight"], "1")
+            crop_left = float(entry["crs"]["CropLeft"])
+            crop_top = float(entry["crs"]["CropTop"])
+            crop_right = float(entry["crs"]["CropRight"])
+            self.assertGreater(crop_left, 0.0)
+            self.assertLess(crop_left, 0.1)
+            self.assertEqual(crop_left, crop_top)
+            self.assertAlmostEqual(crop_left + crop_right, 1.0, places=5)
 
             # Malformed existing XMP exits cleanly with [ERROR] rather than a traceback
             bad_raw = root / "DSC_BAD.NEF"
@@ -263,6 +330,103 @@ class TestPhotoMetaCLI(unittest.TestCase):
             self.assertNotEqual(bad_proc.returncode, 0)
             self.assertIn("[ERROR]", bad_proc.stderr)
             self.assertNotIn("Traceback", bad_proc.stderr)
+
+    def test_darktable_sidecar_scan_collect_read_and_write_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src"
+            out = root / "keepers"
+            src.mkdir()
+            raw_path = src / "IMG_10.NEF"
+            raw_path.write_bytes(_build_synthetic_tiff_raw(_make_jpeg_bytes()))
+            dt_xmp = src / "IMG_10.NEF.xmp"
+            dt_content = (
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+                ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+                '  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/>\n'
+                ' </rdf:RDF>\n'
+                '</x:xmpmeta>\n'
+            )
+            dt_xmp.write_text(dt_content, encoding="utf-8")
+
+            scan_proc = _run_cli(META_SCRIPT, "scan", str(src))
+            self.assertEqual(scan_proc.returncode, 0, scan_proc.stderr)
+            self.assertTrue(json.loads(scan_proc.stdout)["files"][0]["has_xmp"])
+
+            col_proc = _run_cli(
+                META_SCRIPT, "collect", "--src", str(src), "--out", str(out),
+                "--names", "IMG_10", "--prefer-raw",
+            )
+            self.assertEqual(col_proc.returncode, 0, col_proc.stderr)
+            col_res = json.loads(col_proc.stdout)
+            self.assertEqual(col_res["sidecars_copied"], ["IMG_10.NEF.xmp"])
+            self.assertTrue((out / "IMG_10.NEF.xmp").exists())
+
+            read_proc = _run_cli(META_SCRIPT, "xmp", "read", str(raw_path))
+            self.assertEqual(read_proc.returncode, 0, read_proc.stderr)
+            read_entry = json.loads(read_proc.stdout)[0]
+            self.assertEqual(Path(read_entry["xmp_path"]), dt_xmp)
+            self.assertEqual(read_entry["rating"], 4)
+
+            write_proc = _run_cli(META_SCRIPT, "xmp", "write", str(raw_path), "--exposure", "+0.2")
+            self.assertEqual(write_proc.returncode, 0, write_proc.stderr)
+            self.assertTrue((src / "IMG_10.xmp").exists())
+            self.assertEqual(dt_xmp.read_text(encoding="utf-8"), dt_content)
+
+    def test_recursive_scan_and_collect_into_subdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            day1 = root / "day1"
+            day2 = root / "day2"
+            day1.mkdir()
+            day2.mkdir()
+            jpg_bytes = _make_jpeg_bytes()
+            (day1 / "DSC_0001.NEF").write_bytes(
+                _build_synthetic_tiff_raw(jpg_bytes, dt_str="2026:05:01 10:00:00")
+            )
+            (day2 / "DSC_0001.NEF").write_bytes(
+                _build_synthetic_tiff_raw(jpg_bytes, dt_str="2026:05:01 11:00:00")
+            )
+
+            scan_proc = _run_cli(META_SCRIPT, "scan", str(root), "--recursive")
+            self.assertEqual(scan_proc.returncode, 0, scan_proc.stderr)
+            scan_data = json.loads(scan_proc.stdout)
+            self.assertEqual(scan_data["summary"]["scene_clusters"], 2)
+            scene_stems = {s["stems"][0] for s in scan_data["scenes"]}
+            self.assertEqual(scene_stems, {"day1/DSC_0001", "day2/DSC_0001"})
+
+            sub_out = root / "selected"
+            for _ in range(2):
+                col_proc = _run_cli(
+                    META_SCRIPT, "collect", "--src", str(root), "--out", str(sub_out),
+                    "--recursive", "--names", "DSC_0001", "--overwrite",
+                )
+                self.assertEqual(col_proc.returncode, 0, col_proc.stderr)
+                self.assertTrue((sub_out / "DSC_0001.NEF").exists())
+
+    def test_olympus_orf_scan_and_preview_and_cr2_strip_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "previews"
+            jpg_bytes = _make_jpeg_bytes()
+
+            orf_path = root / "P5010001.ORF"
+            orf_path.write_bytes(_build_synthetic_tiff_raw(jpg_bytes, camera="OM-1", magic=0x4F52))
+            scan_proc = _run_cli(META_SCRIPT, "scan", str(orf_path))
+            self.assertEqual(scan_proc.returncode, 0, scan_proc.stderr)
+            self.assertEqual(json.loads(scan_proc.stdout)["files"][0]["camera"], "OM-1")
+
+            prev_orf = _run_cli(KIT_SCRIPT, "preview", str(orf_path), "--out", str(out_dir))
+            self.assertEqual(prev_orf.returncode, 0, prev_orf.stderr)
+            self.assertTrue((out_dir / "P5010001.jpg").exists())
+
+            cr2_path = root / "IMG_0001.CR2"
+            cr2_path.write_bytes(_build_synthetic_tiff_raw(jpg_bytes, camera="EOS R5", use_cr2_strip=True))
+            prev_cr2 = _run_cli(KIT_SCRIPT, "preview", str(cr2_path), "--out", str(out_dir))
+            self.assertEqual(prev_cr2.returncode, 0, prev_cr2.stderr)
+            out_cr2 = out_dir / "IMG_0001.jpg"
+            self.assertTrue(out_cr2.exists())
+            self.assertTrue(out_cr2.read_bytes().startswith(b"\xff\xd8"))
 
 
 class TestPhotoKitCLI(unittest.TestCase):
@@ -367,6 +531,106 @@ class TestPhotoKitCLI(unittest.TestCase):
             with Image.open(entry["output"]) as delivered:
                 self.assertNotIn(34853, delivered.getexif())
                 self.assertIsNotNone(delivered.info.get("icc_profile"))
+
+    @unittest.skipUnless(HAS_PIL_NUMPY, "Pillow and numpy required")
+    def test_portrait_tiff_orientation_and_exif_sanitization(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tif_path = root / "portrait.tif"
+            tif_path.write_bytes(_build_uncompressed_tiff(240, 160, orientation=6))
+
+            insp = _run_cli(KIT_SCRIPT, "inspect", str(tif_path), "--out", str(root / "insp"))
+            self.assertEqual(insp.returncode, 0, insp.stderr)
+            self.assertEqual(json.loads(insp.stdout)[0]["size"], [160, 240])
+
+            deliv = _run_cli(KIT_SCRIPT, "deliver", str(tif_path), "--out", str(root / "deliv"), "--max-size", "0")
+            self.assertEqual(deliv.returncode, 0, deliv.stderr)
+            entry = json.loads(deliv.stdout)[0]
+            self.assertEqual(entry["size"], [160, 240])
+            with Image.open(entry["output"]) as out_im:
+                out_exif = out_im.getexif()
+                for tiff_tag in (256, 257, 258, 273, 279):
+                    self.assertNotIn(tiff_tag, out_exif)
+
+    @unittest.skipUnless(HAS_PIL_NUMPY, "Pillow and numpy required")
+    def test_16bit_grayscale_tiff_not_clipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tif_path = root / "gray16.tif"
+            tif_path.write_bytes(_build_uncompressed_tiff(64, 64, bit16_gray_val=16384))
+
+            insp = _run_cli(KIT_SCRIPT, "inspect", str(tif_path), "--out", str(root / "insp"))
+            self.assertEqual(insp.returncode, 0, insp.stderr)
+            p50 = json.loads(insp.stdout)[0]["p50"]
+            self.assertGreaterEqual(p50, 58)
+            self.assertLessEqual(p50, 70)
+
+            deliv = _run_cli(KIT_SCRIPT, "deliver", str(tif_path), "--out", str(root / "deliv"), "--max-size", "0")
+            self.assertEqual(deliv.returncode, 0, deliv.stderr)
+            with Image.open(json.loads(deliv.stdout)[0]["output"]) as out_im:
+                r, g, b = out_im.getpixel((32, 32))
+                for ch in (r, g, b):
+                    self.assertGreaterEqual(ch, 58)
+                    self.assertLessEqual(ch, 70)
+
+    @unittest.skipUnless(HAS_PIL_NUMPY, "Pillow and numpy required")
+    def test_inspect_converts_non_srgb_icc_to_srgb(self) -> None:
+        from PIL import ImageCms
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            srgb_bytes = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+            tag_count = struct.unpack_from(">I", srgb_bytes, 128)[0]
+            patched = set()
+            for i in range(tag_count):
+                sig, off, sz = struct.unpack_from(">4sII", srgb_bytes, 132 + i * 12)
+                if sig in (b"rTRC", b"gTRC", b"bTRC") and off not in patched and sz >= 14:
+                    struct.pack_into(">4sIIHH", srgb_bytes, off, b"curv", 0, 1, 0x0180, 0)  # gamma 1.5
+                    patched.add(off)
+
+            src_png = root / "gamma15.png"
+            im = Image.new("RGB", (64, 64), (128, 128, 128))
+            im.save(src_png, format="PNG", icc_profile=bytes(srgb_bytes))
+
+            insp = _run_cli(KIT_SCRIPT, "inspect", str(src_png), "--out", str(root / "insp"))
+            self.assertEqual(insp.returncode, 0, insp.stderr)
+            entry = json.loads(insp.stdout)[0]
+            self.assertGreaterEqual(entry["p50"], 155)
+            self.assertLessEqual(entry["p50"], 167)
+            with Image.open(entry["card"]) as card:
+                self.assertIsNotNone(card.info.get("icc_profile"))
+
+    @unittest.skipUnless(HAS_PIL_NUMPY, "Pillow and numpy required")
+    def test_small_preview_arw_warning_and_level_tile_and_max_mb(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            arw_path = root / "DSC00001.ARW"
+            arw_path.write_bytes(_build_synthetic_tiff_raw(_make_jpeg_bytes(400, 300), camera="ILCE-7M4"))
+            insp = _run_cli(KIT_SCRIPT, "inspect", str(arw_path), "--out", str(root / "insp"))
+            self.assertEqual(insp.returncode, 0, insp.stderr)
+            warn = json.loads(insp.stdout)[0]["low_res_warning"]
+            self.assertIn("Embedded RAW preview", warn)
+            self.assertNotIn("pass original RAW", warn)
+
+            big_jpg = root / "big.jpg"
+            big_jpg.write_bytes(_make_jpeg_bytes(1400, 1000))
+            lvl_out = root / "level_800.jpg"
+            lvl = _run_cli(KIT_SCRIPT, "sheet", str(big_jpg), "--out", str(lvl_out), "--mode", "level", "--tile", "800")
+            self.assertEqual(lvl.returncode, 0, lvl.stderr)
+            with Image.open(lvl_out) as lvl_im:
+                self.assertLessEqual(max(lvl_im.size), 800)
+
+            noise_jpg = root / "noise.jpg"
+            rng = np.random.default_rng(42)
+            noise_arr = rng.integers(0, 256, size=(600, 600, 3), dtype=np.uint8)
+            Image.fromarray(noise_arr, mode="RGB").save(noise_jpg, format="JPEG", quality=98)
+            deliv = _run_cli(
+                KIT_SCRIPT, "deliver", str(noise_jpg), "--out", str(root / "deliv"),
+                "--max-size", "0", "--max-mb", "0.001",
+            )
+            self.assertEqual(deliv.returncode, 0, deliv.stderr)
+            entry = json.loads(deliv.stdout)[0]
+            self.assertTrue(entry.get("size_limit_exceeded"))
 
 
 if __name__ == "__main__":
