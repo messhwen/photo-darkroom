@@ -1,64 +1,70 @@
+<div align="center">
+
 # photo-darkroom
 
-A cross-agent, minimalist photography workflow skill following the open
-[Agent Skills (`agentskills.io`)](https://agentskills.io) specification. Works
-with **Antigravity**, **Claude Code**, **OpenAI Codex**, **Cursor**, and any
-agent supporting `SKILL.md`.
+**An end-to-end, cross-agent photography workflow skill for culling, visual reference alignment, non-destructive RAW developing, film emulation, and pixel-level QA.**
 
-## Philosophy
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Spec: Agent Skills](https://img.shields.io/badge/Spec-agentskills.io-4c8bf5.svg)](https://agentskills.io)
+[![Python: 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg)](https://www.python.org/)
 
-- **Three clear stages**: **Curate (选图) -> Grade (修图) -> Review (审核)**,
-  with human sign-off at each creative gate.
-- **Visual reference first**: Before touching editing sliders, the agent reads
-  the photo's real light, searches curated cinema/photography/fine-art archives
-  for authentic reference directions, and aligns visually with the photographer.
-- **High-agency, minimal constraints**: Trust frontier model judgment; enforce
-  only the hard invariants where agents reliably fail (immutable & genuinely
-  non-destructive edits, `1:1` sharpness checks, locked geometry & visual
-  alignment before grading, pixel-level review).
-- **Local-tool first & dual-engine ready**: Probe and use what the
-  photographer already has (Lightroom Classic, Capture One, Darktable +
-  Photoshop dual-engine synergy, or Photoshop + `.xmp`) before recommending
-  installs. Confirmed machine tools (`tools.md`) and personal aesthetics
-  (`taste.md`) are stored **outside `SKILL.md`** using a two-tier layout so
-  skill updates never conflict.
-- **SpektraFilm-first film emulation**: Supports native Darktable `spektrafilm`
-  modules, standalone headless CLIs (`spektrafilm-rs` / `spektrafilm-lut`), and
-  zero-compile Photoshop/Lightroom `.cube` LUT & `.xmp` preset bridges
-  (`OpenSourceLuts`, `EmulsionPresets`, `t3mujinpack`).
+**English** | [简体中文](./README.zh-CN.md)
 
-## Repository Layout
+</div>
 
-```text
-photo-darkroom/
-├── SKILL.md                        # Read-only 3-stage orchestration & invariants
-├── LICENSE                         # MIT License
-├── .gitattributes                  # Enforces LF line endings across OSes
-├── references/                     # Loaded on demand per stage
-│   ├── curation-taste.md           # Multi-lens aesthetic & culling rubric
-│   ├── reference-sources.md        # Curated cinema/photography/museum sites
-│   ├── taste-profile.md            # External taste.md format, rules & template
-│   └── tool-backends.md            # PS/LrC/C1/Darktable, SpektraFilm & clutter removal
-└── scripts/
-    ├── photo_meta.py               # Pure-stdlib EXIF scan, safe collect & XMP read/merge
-    └── photo_kit.py                # Preview, 1:1 inspect, contact/compare/grid/level & deliver
+---
+
+`photo-darkroom` follows the open [Agent Skills (`agentskills.io`)](https://agentskills.io) specification and works with **Antigravity**, **Claude Code**, **OpenAI Codex**, **Cursor**, and any coding or general agent that supports `SKILL.md`.
+
+## Workflow
+
+Users can run the full pipeline or jump directly into any stage. Every stage ends with a human creative gate before moving forward.
+
+```mermaid
+flowchart LR
+    A["Stage 1: Curate<br/>EXIF scan, contact sheets, 1:1 focus"] --> G1{"Gate 1<br/>Confirm keepers"}
+    G1 --> B["Stage 2a: Align<br/>Level check + real visual references"]
+    B --> G2{"Gate 2<br/>Confirm look & crop"}
+    G2 --> C["Stage 2b: Grade<br/>Non-destructive RAW + finishing"]
+    C --> D["Stage 3: Review<br/>Before/After + blind 5-point QA"]
+    D --> G3{"Gate 3<br/>Sign-off & deliver"}
 ```
 
-## Installation (Cross-Agent)
+## Key Features
 
-Keep one canonical clone (e.g. `D:\project\photo-darkroom` or
-`~/projects/photo-darkroom`) and link it either at **project scope** or
-**global scope** so updates stay in sync.
+- **Immutable originals & truly non-destructive edits**: Never overwrites camera files; preserves real editable recipes (`.xmp`, Darktable history/styles, or native Photoshop Adjustment Layers + masks). Rejects fake raster-diff PSDs, destructive `flatten()`, and silent package installs.
+- **Reference-first visual alignment & locked geometry**: Reads real lighting physics, measures horizon/vertical tilt before touching sliders (`sheet --mode level`), defaults to the camera's native aspect ratio, and presents 2–4 real cinema/photography/fine-art/film directions in a compact moodboard.
+- **Local-tool first & dual-engine ready**: Detects and reuses what is already installed—Lightroom Classic, Capture One, **Darktable + Photoshop dual-engine synergy**, or Photoshop + `.xmp`—and reserves scripted Python/OpenCV pixel fallbacks for explicit opt-in only.
+- **SpektraFilm-first film emulation**: Prefers installed presets/LUTs, native Darktable `spektrafilm` modules, headless CLIs (`spektrafilm-rs` / `spektrafilm-lut`), or `.cube` / `.xmp` bridges (`OpenSourceLuts`, `EmulsionPresets`, `t3mujinpack`).
+- **Blind pixel QA & portfolio scoring**: Combines `1:1` Before/After sharpness and shadow-cast inspection with a clean-context 5-point `Pass / Warn / Fail` audit, plus an optional `5×20` rubric for ranking folders of exports.
+- **Read-only skill with external two-tier config**: Machine facts (`tools.md`) and evolving aesthetics (`taste.md`) live outside `SKILL.md` so `git pull` upgrades never collide with personal settings.
+- **Deterministic stdlib-friendly helpers**: Ships zero-dependency metadata/XMP tooling (`photo_meta.py`) and optional visual QA/delivery tooling (`photo_kit.py`).
+
+## Quick Start
+
+After [installing](#installation), invoke the skill naturally in your agent:
+
+- **Full loop**: *"Cull `./raws`, suggest film/cinema color references for the keepers, grade them non-destructively, and run a blind review before export."*
+- **Curate only**: *"Scan `./shoot`, build contact sheets, verify 1:1 focus on burst winners, and help me pick S/A keepers."*
+- **Grade only**: *"Check horizon tilt on `DSC_0042.NEF`, find 3 visual references matching its dusk lighting, and wait for my choice before editing."*
+- **Review only**: *"Run a 5-point blind QA audit on `./exports` against the original RAWs, or score the whole folder with the 5×20 rubric."*
+
+## Installation
+
+Keep one canonical clone (e.g., `D:\project\photo-darkroom` or `~/projects/photo-darkroom`) and link it at either **project scope** or **global scope** so updates stay in sync.
 
 ### Project-Level (Recommended for Isolated Photo Workspaces)
 
-Link into `<project>\.agents\skills\photo-darkroom` so the skill activates only
-inside that workspace:
+Link into `<workspace>/.agents/skills/photo-darkroom` so the skill activates only inside that workspace:
+
+**Windows (CMD / PowerShell — no admin required with `/J`):**
 
 ```cmd
 mkdir "D:\photo-studio\.agents\skills"
 mklink /J "D:\photo-studio\.agents\skills\photo-darkroom" "D:\project\photo-darkroom"
 ```
+
+**macOS / Linux:**
 
 ```bash
 mkdir -p ~/photo-studio/.agents/skills
@@ -67,7 +73,7 @@ ln -s ~/projects/photo-darkroom ~/photo-studio/.agents/skills/photo-darkroom
 
 ### Global-Level
 
-#### Windows (PowerShell / CMD — no admin required with `/J`)
+**Windows (CMD / PowerShell):**
 
 ```cmd
 mklink /J "%USERPROFILE%\.gemini\config\skills\photo-darkroom" "D:\project\photo-darkroom"
@@ -75,7 +81,7 @@ mklink /J "%USERPROFILE%\.claude\skills\photo-darkroom" "D:\project\photo-darkro
 mklink /J "%USERPROFILE%\.codex\skills\photo-darkroom" "D:\project\photo-darkroom"
 ```
 
-#### macOS / Linux
+**macOS / Linux:**
 
 ```bash
 ln -s ~/projects/photo-darkroom ~/.gemini/config/skills/photo-darkroom
@@ -83,15 +89,33 @@ ln -s ~/projects/photo-darkroom ~/.claude/skills/photo-darkroom
 ln -s ~/projects/photo-darkroom ~/.codex/skills/photo-darkroom
 ```
 
+## Repository Layout
+
+```text
+photo-darkroom/
+├── README.md                       # Default documentation (English)
+├── README.zh-CN.md                 # Documentation (Simplified Chinese)
+├── SKILL.md                        # Read-only 3-stage orchestration & invariants
+├── LICENSE                         # MIT License
+├── .gitattributes                  # Enforces LF line endings across OSes
+├── references/                     # On-demand guides loaded per stage
+│   ├── curation-taste.md           # Multi-lens aesthetic rubric & 5x20 portfolio scoring
+│   ├── reference-sources.md        # Curated cinema/photography/museum sources & fallbacks
+│   ├── taste-profile.md            # External taste.md format, rules & starter template
+│   └── tool-backends.md            # PS/LrC/C1/Darktable, SpektraFilm & clutter removal
+└── scripts/
+    ├── photo_meta.py               # Pure-stdlib EXIF scan, safe collect & XMP read/merge
+    └── photo_kit.py                # Preview, 1:1 inspect, contact/compare/grid/level & deliver
+```
+
 ## Persistent Config (`tools.md` & `taste.md`)
 
-`SKILL.md` stays strictly read-only so `git pull` upgrades never collide with
-personal settings. Both files share the same two-tier layout:
+`SKILL.md` stays strictly read-only. Local configuration and temporary artifacts live in a two-tier external layout:
 
 ```text
 ~/.config/photo-darkroom/     # Global user defaults (for global installs)
-├── tools.md                  # Editor/MCP, film/clutter tools, search route, dirs
-└── taste.md                  # Personal anti-patterns, defaults, genre notes, anchors
+├── tools.md                  # Editor/MCP, film/clutter tools, search route & dirs
+└── taste.md                  # Anti-patterns, defaults, genre notes & golden anchors
 
 <workspace>/.photo-darkroom/  # Project-level install or client override
 ├── tools.md
@@ -103,9 +127,9 @@ Global settings load first; project-level files overlay them when present.
 
 ## Optional Helper Scripts
 
-Requires Python 3.9+.
+Scripts are optional and require **Python 3.9+**. Always invoke them from `<skill_dir>/scripts/`.
 
-- **`scripts/photo_meta.py`** — zero third-party dependencies:
+### `scripts/photo_meta.py` (Zero Dependencies)
 
 ```bash
 # Scan EXIF metadata, RAW/JPG pairs, bursts, and scene clusters
@@ -119,27 +143,42 @@ python scripts/photo_meta.py xmp write ./selected/DSC_001.NEF --tier S --exposur
 python scripts/photo_meta.py xmp read ./selected
 ```
 
-- **`scripts/photo_kit.py`** — `preview` works with the Python standard
-  library alone (TIFF-based RAWs like NEF/ARW/CR2/DNG); `inspect`, `sheet`, and
-  `deliver` require `Pillow` (and `numpy` for fast sharpness/percentile stats):
+### `scripts/photo_kit.py`
+
+`preview` uses the Python standard library alone (TIFF-based RAWs such as `.NEF`, `.ARW`, `.CR2`, `.DNG`). `inspect`, `sheet`, and `deliver` require `Pillow` (plus `numpy` for fast sharpness, tilt estimation, and percentile stats).
 
 ```bash
 # Extract embedded camera JPEG previews from RAW files
 python scripts/photo_kit.py preview ./raws --out ./_previews --max-size 1600
 
-# Build 1:1 sharpness, exposure, shadow-cast & optional Before/After cards (pass FULL-RES/RAW)
+# Build 1:1 sharpness, exposure, shadow-cast & Before/After cards (pass FULL-RES/RAW)
 python scripts/photo_kit.py inspect ./exports/IMG_001.jpg --out ./_inspect --compare ./raws/IMG_001.NEF
 
-# Build contact sheets, strip/2x2 comparisons, 10% crop grids, or horizon level guides
+# Build contact sheets, 2x2 moodboards, 10% crop grids, or horizon level guides
 python scripts/photo_kit.py sheet ./_previews --out ./_work/contact.jpg --mode contact --cols 4
 python scripts/photo_kit.py sheet orig.jpg ref1.jpg ref2.jpg ref3.jpg --out ./_work/moodboard.jpg --mode compare --cols 2
 python scripts/photo_kit.py sheet hero.jpg --out ./_work/grid.jpg --mode grid
 python scripts/photo_kit.py sheet hero.NEF --out ./_work/level.jpg --mode level
 
-# Export color-managed sRGB, GPS-stripped, QA-checked delivery copies (4:4:4 at quality>=95)
+# Export color-managed sRGB, GPS-stripped, QA-checked delivery copies (4:4:4 at quality >= 95)
 python scripts/photo_kit.py deliver ./exports --out ./delivery --max-size 2048 --max-mb 5 --sharpen
 ```
 
+Run `<script> <subcommand> --help` for the full option reference.
+
+## Requirements & Compatibility
+
+| Component | Requirement |
+| :--- | :--- |
+| Agent host | Any agent supporting `SKILL.md` (Antigravity, Claude Code, Codex, Cursor, etc.) |
+| Editing backends | Photoshop, Lightroom Classic, Capture One, Darktable, or standalone SpektraFilm |
+| `photo_meta.py` | Python 3.9+ (stdlib only) |
+| `photo_kit.py` | Python 3.9+; `Pillow` & `numpy` needed for `inspect`, `sheet`, `deliver` |
+
+## Contributing
+
+Issues and pull requests are welcome. Please keep `LF` line endings (enforced by `.gitattributes`), keep `SKILL.md` free of machine-specific paths or personal taste rules, and verify helper script changes with `py_compile` and representative RAW/JPEG samples.
+
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+Licensed under the [MIT License](./LICENSE).
