@@ -30,13 +30,21 @@ flowchart LR
     D --> G3{"Gate 3<br/>Sign-off & deliver"}
 ```
 
+## Showcase
+
+Real camera RAW (`.NEF`) originals vs. non-destructive graded exports produced with `photo-darkroom`:
+
+<p align="center">
+  <img src="./assets/before-after-showcase.jpg" alt="Photo Darkroom Before and After Showcase" width="100%" />
+</p>
+
 ## Key Features
 
 - **Immutable originals & truly non-destructive edits**: Never overwrites camera files; preserves real editable recipes (`.xmp`, Darktable history/styles, or native Photoshop Adjustment Layers + masks). Rejects fake raster-diff PSDs, destructive `flatten()`, and silent package installs.
-- **Reference-first visual alignment & locked geometry**: Reads real lighting physics, measures horizon/vertical tilt before touching sliders (`sheet --mode level`), defaults to the camera's native aspect ratio, and presents 2–4 real cinema/photography/fine-art/film directions in a compact moodboard.
-- **Local-tool first & dual-engine ready**: Detects and reuses what is already installed—Lightroom Classic, Capture One, **Darktable + Photoshop dual-engine synergy**, or Photoshop + `.xmp`—and reserves scripted Python/OpenCV pixel fallbacks for explicit opt-in only.
-- **SpektraFilm-first film emulation**: Prefers installed presets/LUTs, native Darktable `spektrafilm` modules, headless CLIs (`spektrafilm-rs` / `spektrafilm-lut`), or `.cube` / `.xmp` bridges (`OpenSourceLuts`, `EmulsionPresets`, `t3mujinpack`).
-- **Blind pixel QA & portfolio scoring**: Combines `1:1` Before/After sharpness and shadow-cast inspection with a clean-context 5-point `Pass / Warn / Fail` audit, plus an optional `5×20` rubric for ranking folders of exports.
+- **Reference-first visual alignment & locked geometry**: Reads real lighting physics, verifies horizon/vertical alignment before heavy grading (`sheet --mode level` assists on near-horizontal lines), defaults to the native aspect ratio, and aligns via 2–3 real visual references or quick A/B preview looks.
+- **Local-tool first & flexible routing**: Detects and reuses what is already installed—Lightroom Classic, Capture One, Darktable, Photoshop, or a Darktable RAW -> Photoshop finishing handoff when complex local retouching is needed—with scripted Python/OpenCV pixel fallbacks reserved for explicit opt-in only.
+- **Adaptive film emulation**: Reuses installed film modules, `.dtstyle`/`.xmp` presets, or `.cube` 3D LUTs first (such as Darktable's `spektrafilm` or Photoshop `Color Lookup`), calibrating against a clean digital baseline.
+- **Pixel-level QA & optional blind review**: Combines `1:1` Before/After sharpness and shadow-cast inspection with a 5-point pixel audit, optional clean-context blind review for hero/heavy edits, and a `5×20` rubric for ranking folders of exports.
 - **Read-only skill with external two-tier config**: Machine facts (`tools.md`) and evolving aesthetics (`taste.md`) live outside `SKILL.md` so `git pull` upgrades never collide with personal settings.
 - **Deterministic stdlib-friendly helpers**: Ships zero-dependency metadata/XMP tooling (`photo_meta.py`) and optional visual QA/delivery tooling (`photo_kit.py`).
 
@@ -98,14 +106,19 @@ photo-darkroom/
 ├── SKILL.md                        # Read-only 3-stage orchestration & invariants
 ├── LICENSE                         # MIT License
 ├── .gitattributes                  # Enforces LF line endings across OSes
+├── assets/
+│   └── before-after-showcase.jpg   # Promotional Before/After RAW vs. graded showcase
 ├── references/                     # On-demand guides loaded per stage
-│   ├── curation-taste.md           # Multi-lens aesthetic rubric & 5x20 portfolio scoring
-│   ├── reference-sources.md        # Curated cinema/photography/museum sources & fallbacks
-│   ├── taste-profile.md            # External taste.md format, rules & starter template
-│   └── tool-backends.md            # PS/LrC/C1/Darktable, SpektraFilm & clutter removal
-└── scripts/
-    ├── photo_meta.py               # Pure-stdlib EXIF scan, safe collect & XMP read/merge
-    └── photo_kit.py                # Preview, 1:1 inspect, contact/compare/grid/level & deliver
+│   ├── curation-taste.md           # Genre-adaptive aesthetic rubric & 5x20 scoring
+│   ├── reference-sources.md        # Look alignment options & open craft archives
+│   ├── tool-backends.md            # Backend pitfalls, film emulation & clutter tiers
+│   └── config.md                   # External tools.md / taste.md rules & templates
+├── scripts/
+│   ├── _raw_common.py              # Shared stdlib TIFF/EXIF helpers & constants
+│   ├── photo_meta.py               # Pure-stdlib EXIF scan, safe collect & XMP read/merge
+│   └── photo_kit.py                # Preview, 1:1 inspect, contact/compare/grid/level & deliver
+└── tests/
+    └── test_scripts.py             # End-to-end CLI regression suite (unittest)
 ```
 
 ## Persistent Config (`tools.md` & `taste.md`)
@@ -177,7 +190,7 @@ Run `<script> <subcommand> --help` for the full option reference.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please keep `LF` line endings (enforced by `.gitattributes`), keep `SKILL.md` free of machine-specific paths or personal taste rules, and verify helper script changes with `py_compile` and representative RAW/JPEG samples.
+Issues and pull requests are welcome. Please keep `LF` line endings (enforced by `.gitattributes`), keep `SKILL.md` free of machine-specific paths or personal taste rules, and verify helper script changes with `python -m unittest discover -s tests`.
 
 ## License
 

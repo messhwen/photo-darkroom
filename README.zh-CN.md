@@ -30,13 +30,21 @@ flowchart LR
     D --> G3{"关卡 3<br/>签收与交付"}
 ```
 
+## 实拍对比展示
+
+以下 6 组均为相机 RAW（`.NEF`）原片直出与使用 `photo-darkroom` 无损调色精修后的成片对比：
+
+<p align="center">
+  <img src="./assets/before-after-showcase.jpg" alt="Photo Darkroom 原片与精修前后对比展示" width="100%" />
+</p>
+
 ## 核心特性
 
 - **原片不可变与真正无损**：绝不覆盖相机原文件；保留真正可二次编辑的配方（`.xmp`、Darktable 历史记录/样式或 Photoshop 原生调整图层与蒙版）。禁止伪分层栅格差值 PSD、禁止精修期破坏性 `flatten()`、禁止静默安装依赖包。
-- **参考图优先与几何锁定**：先读取实际光照物理，动滑块前测量地平线/垂直线倾角（`sheet --mode level`），默认保留原生画幅比例，并以紧凑情绪板呈交 2–4 个真实电影/摄影/美术/胶片方向。
-- **本地工具优先与双引擎协同**：优先复用已安装的专业软件——Lightroom Classic、Capture One、**Darktable + Photoshop 双引擎协同**，或 Photoshop + `.xmp`；脚本化 Python/OpenCV 像素处理仅在用户明确允许时作为兜底。
-- **SpektraFilm 优先胶片模拟**：优先使用已安装的预设/LUT、Darktable 原生 `spektrafilm` 模块、无头 CLI（`spektrafilm-rs` / `spektrafilm-lut`），或 `.cube` / `.xmp` 方案（`OpenSourceLuts`、`EmulsionPresets`、`t3mujinpack`）。
-- **盲审像素质检与作品集评分**：结合 `1:1` Before/After 清晰度与暗部偏色检查，由上下文干净的只读审阅子代理执行 5 项 `Pass / Warn / Fail` 盲审；同时支持对成片目录进行统一的 `5×20` 分级打分。
+- **视觉对齐与几何核验**：先读取实际光照物理，重度调色前核验水平/垂直构图（`sheet --mode level` 辅助测算近水平线），默认保留原生画幅比例，并可灵活通过 2–3 个真实参考图或原片 A/B 快速试调小样对齐方向。
+- **本地工具优先与弹性编排**：自动复用已安装的专业软件——Lightroom Classic、Capture One、Darktable、Photoshop，或在需要复杂局部精修时采用 Darktable 显影 + Photoshop 精修交接；脚本化 Python/OpenCV 像素处理仅在用户明确同意时兜底。
+- **自适应胶片模拟**：优先复用已安装的胶片模块、`.dtstyle`/`.xmp` 预设或 `.cube` 3D LUT（如 Darktable `spektrafilm` 或 Photoshop `Color Lookup`），并以干净数码基线做对照校准。
+- **像素级质检与按需盲审**：结合 `1:1` Before/After 清晰度与暗部偏色核验、5 项像素检查，支持对重点大片/重度精修按需启用干净上下文盲审，并提供 `5×20` 作品集批审打分。
 - **只读 Skill + 外置双层配置**：本机工具环境（`tools.md`）与个人审美档案（`taste.md`）均保存在 `SKILL.md` 之外，确保 `git pull` 升级零冲突。
 - **确定性辅助脚本**：提供零依赖元数据/XMP 脚本（`photo_meta.py`）和可选的视觉核验/交付脚本（`photo_kit.py`）。
 
@@ -98,14 +106,19 @@ photo-darkroom/
 ├── SKILL.md                        # 只读三阶段编排与硬不变量
 ├── LICENSE                         # MIT 许可证
 ├── .gitattributes                  # 跨平台统一 LF 换行符
+├── assets/
+│   └── before-after-showcase.jpg   # 实拍 RAW 与精修前后对比宣传图
 ├── references/                     # 按阶段按需加载的参考规范
-│   ├── curation-taste.md           # 多维度选片标准与 5x20 作品集评分
-│   ├── reference-sources.md        # 电影/摄影/博物馆参考源与检索降级策略
-│   ├── taste-profile.md            # 外置 taste.md 格式、演进规则与模板
-│   └── tool-backends.md            # PS/LrC/C1/Darktable、SpektraFilm 与去杂物方案
-└── scripts/
-    ├── photo_meta.py               # 纯标准库 EXIF 扫描、安全收集与 XMP 读写合并
-    └── photo_kit.py                # 预览提取、1:1 检查、联系表/对比/网格/水平仪与交付
+│   ├── curation-taste.md           # 题材自适应选片标准与 5x20 评分
+│   ├── reference-sources.md        # 视觉对齐策略与精选开放参考源
+│   ├── tool-backends.md            # 主流后端避坑点、胶片模拟与去杂物边界
+│   └── config.md                   # 外置 tools.md / taste.md 规则与模板
+├── scripts/
+│   ├── _raw_common.py              # 共享纯标准库 TIFF/EXIF 解析与常量
+│   ├── photo_meta.py               # 纯标准库 EXIF 扫描、安全收集与 XMP 读写合并
+│   └── photo_kit.py                # 预览提取、1:1 检查、联系表/对比/网格/水平仪与交付
+└── tests/
+    └── test_scripts.py             # 端到端 CLI 回归测试集（unittest）
 ```
 
 ## 持久化配置（`tools.md` 与 `taste.md`）
@@ -177,7 +190,7 @@ python scripts/photo_kit.py deliver ./exports --out ./delivery --max-size 2048 -
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。请保持 `LF` 换行符（由 `.gitattributes` 统一约束），不要向 `SKILL.md` 写入本机路径或个人审美规则，并在修改脚本后通过 `py_compile` 及真实 RAW/JPEG 样本完成验证。
+欢迎提交 Issue 与 Pull Request。请保持 `LF` 换行符（由 `.gitattributes` 统一约束），不要向 `SKILL.md` 写入本机路径或个人审美规则，并在修改脚本后运行 `python -m unittest discover -s tests` 完成回归验证。
 
 ## 许可证
 
