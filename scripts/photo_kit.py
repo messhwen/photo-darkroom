@@ -21,52 +21,23 @@ import sys
 from pathlib import Path
 from typing import Iterable
 
-RAW_EXTS = {
-    ".nef", ".arw", ".cr2", ".cr3", ".raf", ".dng",
-    ".orf", ".rw2", ".pef", ".srw", ".iiq",
-}
-IMG_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from _raw_common import (  # noqa: E402
+    IMG_EXTS,
+    RAW_EXTS,
+    format_shutter,
+    read_tiff_ifd,
+    safe_float,
+    safe_int,
+)
 
 
 # ---------------------------------------------------------------------------
 # RAW embedded JPEG extraction (pure stdlib primary, exiftool optional)
 # ---------------------------------------------------------------------------
-
-def _read_tiff_ifd(data: bytes, offset: int, endian: str) -> tuple[dict[int, object], int]:
-    if offset <= 0 or offset + 2 > len(data):
-        return {}, 0
-    count = struct.unpack_from(endian + "H", data, offset)[0]
-    entries: dict[int, object] = {}
-    type_sizes = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
-    pos = offset + 2
-    for _ in range(count):
-        if pos + 12 > len(data):
-            break
-        tag, kind, num = struct.unpack_from(endian + "HHI", data, pos)
-        size = type_sizes.get(kind, 0)
-        total = size * num
-        if total > 0:
-            if total <= 4:
-                val_pos = pos + 8
-            else:
-                val_pos = struct.unpack_from(endian + "I", data, pos + 8)[0]
-            if 0 <= val_pos and val_pos + total <= len(data):
-                raw = data[val_pos:val_pos + total]
-                if kind == 3:
-                    vals = struct.unpack(endian + f"{num}H", raw)
-                    entries[tag] = vals[0] if num == 1 else list(vals)
-                elif kind == 4:
-                    vals = struct.unpack(endian + f"{num}I", raw)
-                    entries[tag] = vals[0] if num == 1 else list(vals)
-                elif kind == 5 and num == 1:
-                    n, d = struct.unpack(endian + "II", raw)
-                    entries[tag] = (n / d) if d else 0.0
-                else:
-                    entries[tag] = raw
-        pos += 12
-    next_ifd = struct.unpack_from(endian + "I", data, pos)[0] if pos + 4 <= len(data) else 0
-    return entries, next_ifd
-
 
 def _extract_tiff_largest_jpeg(data: bytes) -> tuple[bytes | None, int, dict[int, object]]:
     """Parse TIFF IFDs & SubIFDs to locate the largest embedded JPEG preview."""
@@ -89,13 +60,13 @@ def _extract_tiff_largest_jpeg(data: bytes) -> tuple[bytes | None, int, dict[int
         if off <= 0 or off in visited or off >= len(data):
             continue
         visited.add(off)
-        tags, next_ifd = _read_tiff_ifd(data, off, endian)
+        tags, next_ifd = read_tiff_ifd(data, off, endian)
         if off == first_ifd:
             if isinstance(tags.get(274), int):
                 orientation = int(tags[274])
             exif_off = tags.get(34665)
             if isinstance(exif_off, int) and exif_off > 0:
-                exif_tags, _ = _read_tiff_ifd(data, exif_off, endian)
+                exif_tags, _ = read_tiff_ifd(data, exif_off, endian)
 
         start = tags.get(513)
         length = tags.get(514)
@@ -243,10 +214,10 @@ def _open_image_any(path: Path):
         exif = raw_exif or im.getexif()
         im = _apply_orientation(im, ori).convert("RGB")
         return im, exif
-    im = Image.open(path)
-    im.load()
-    exif = im.getexif()
-    im = _apply_orientation(im, 1).convert("RGB")
+    with Image.open(path) as raw_im:
+        raw_im.load()
+        exif = raw_im.getexif()
+        im = _apply_orientation(raw_im.copy(), 1).convert("RGB")
     return im, exif
 
 
@@ -291,52 +262,22 @@ def _collect_files(inputs: Iterable[Path], allowed_exts: set[str]) -> list[Path]
     return found
 
 
-def _safe_float(val) -> float | None:
-    if val is None:
-        return None
-    if isinstance(val, (list, tuple)):
-        if not val:
-            return None
-        val = val[0]
-    try:
-        return float(val)
-    except (TypeError, ValueError, ZeroDivisionError):
-        return None
-
-
-def _safe_int(val) -> int | None:
-    if val is None:
-        return None
-    if isinstance(val, (list, tuple)):
-        for item in val:
-            try:
-                iv = int(item)
-                if iv != 0:
-                    return iv
-            except (TypeError, ValueError):
-                continue
-        return None
-    try:
-        return int(val)
-    except (TypeError, ValueError):
-        return None
-
-
 def _format_exif_brief(exif) -> str:
     if not exif:
         return ""
     ifd = exif if isinstance(exif, dict) else (exif.get_ifd(0x8769) if hasattr(exif, "get_ifd") else {})
     parts: list[str] = []
-    fl = _safe_float(ifd.get(37386))  # FocalLength
+    fl = safe_float(ifd.get(37386))  # FocalLength
     if fl is not None and fl > 0:
         parts.append(f"{fl:.0f}mm")
-    fn = _safe_float(ifd.get(33437))  # FNumber
+    fn = safe_float(ifd.get(33437))  # FNumber
     if fn is not None and fn > 0:
         parts.append(f"f/{fn:.1f}")
-    et = _safe_float(ifd.get(33434))  # ExposureTime
-    if et is not None and et > 0:
-        parts.append(f"1/{round(1/et)}s" if et < 0.5 else f"{et:g}s")
-    iso = _safe_int(ifd.get(34855))  # ISOSpeedRatings
+    et = safe_float(ifd.get(33434))  # ExposureTime
+    shutter = format_shutter(et)
+    if shutter:
+        parts.append(shutter)
+    iso = safe_int(ifd.get(34855))  # ISOSpeedRatings
     if iso is not None and iso > 0:
         parts.append(f"ISO{iso}")
     return " ".join(parts)
@@ -590,7 +531,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             bw, bh = before_im.size
             ar_diff = abs((w / max(h, 1)) - (bw / max(bh, 1))) / max(bw / max(bh, 1), 1e-6)
             sz_diff = max(abs(w - bw) / max(w, bw, 1), abs(h - bh) / max(h, bh, 1))
-            if ar_diff > 0.01 or sz_diff > 0.05:
+            if ar_diff > 0.005 or sz_diff > 0.02:
                 compare_mismatch_warning = (
                     f"Compare size/aspect mismatch: candidate is {w}x{h} vs compare {bw}x{bh}; "
                     "normalized 1:1 crops may not align to identical scene pixels."
@@ -1015,7 +956,14 @@ def cmd_sheet(args: argparse.Namespace) -> int:
         if len(files) > 1:
             print(f"[WARN] level mode processes only the first image: {files[0].name}", file=sys.stderr)
         saved, tilt = _build_level_guide(files[0], out, max(tile, 1200))
-        print(json.dumps({"mode": "level", "source": files[0].name, "output": saved, **tilt}, ensure_ascii=False, indent=2))
+        print(json.dumps({
+            "mode": "level",
+            "source": files[0].name,
+            "output": saved,
+            "scope": "near_horizontal_only",
+            "note": "Estimates near-horizontal lines only; sloped terrain or perspective shorelines can skew the angle—verify visually against the overlaid guides.",
+            **tilt,
+        }, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -1046,23 +994,13 @@ def _convert_to_srgb(im):
 
 
 def _open_for_deliver(path: Path):
-    """Open image or RAW while preserving ICC profile and raw EXIF bytes."""
+    """Open rendered raster image while preserving ICC profile and raw EXIF bytes."""
     Image, _, _, _, _ = _require_pil()
-    if path.suffix.lower() in RAW_EXTS:
-        jpeg, ori, _ = extract_raw_preview_bytes(path)
-        im = Image.open(io.BytesIO(jpeg))
-        im.load()
-        icc = im.info.get("icc_profile")
-        exif = im.getexif()
-        im = _apply_orientation(im, ori)
-        if icc:
-            im.info["icc_profile"] = icc
-        return im, exif
-    im = Image.open(path)
-    im.load()
-    icc = im.info.get("icc_profile")
-    exif = im.getexif()
-    im = _apply_orientation(im, 1)
+    with Image.open(path) as raw_im:
+        raw_im.load()
+        icc = raw_im.info.get("icc_profile")
+        exif = raw_im.getexif()
+        im = _apply_orientation(raw_im.copy(), 1)
     if icc:
         im.info["icc_profile"] = icc
     return im, exif
@@ -1114,18 +1052,33 @@ def cmd_deliver(args: argparse.Namespace) -> int:
     Image, _, _, _, _ = _require_pil()
     from PIL import ImageFilter
 
-    files = _collect_files([Path(p) for p in args.inputs], IMG_EXTS | RAW_EXTS)
+    files = _collect_files([Path(p) for p in args.inputs], IMG_EXTS)
     if not files:
-        print("[WARN] No supported image or RAW files found.", file=sys.stderr)
+        print("[WARN] No supported rendered image files found (deliver does not accept RAW files).", file=sys.stderr)
         return 1
 
     out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
     srgb_icc = _srgb_icc()
     max_bytes = int(args.max_mb * 1024 * 1024) if args.max_mb and args.max_mb > 0 else 0
     results = []
 
     for path in files:
+        if path.suffix.lower() in RAW_EXTS:
+            print(f"[WARN] Refusing RAW input for deliver: {path.name}", file=sys.stderr)
+            results.append({
+                "source": path.name,
+                "status": "refused_raw_input",
+                "error": "RAW files cannot be delivered directly; export a developed TIFF/PNG/JPEG master first.",
+            })
+            continue
+        if path.suffix.lower() not in IMG_EXTS:
+            print(f"[WARN] Unsupported input format for deliver: {path.name}", file=sys.stderr)
+            results.append({
+                "source": path.name,
+                "status": "unsupported_format",
+                "error": f"Unsupported file extension '{path.suffix}'; expected a rendered image.",
+            })
+            continue
         dst = out_dir / f"{path.stem}{args.suffix}.{args.format}"
         if dst.resolve() == path.resolve():
             results.append({"source": path.name, "output": str(dst), "status": "refused_overwrite_source"})
@@ -1134,6 +1087,7 @@ def cmd_deliver(args: argparse.Namespace) -> int:
             results.append({"source": path.name, "output": str(dst), "status": "skipped"})
             continue
 
+        out_dir.mkdir(parents=True, exist_ok=True)
         im, exif = _open_for_deliver(path)
         im = _convert_to_srgb(im)
         if args.max_size > 0 and max(im.size) > args.max_size:
@@ -1202,7 +1156,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_insp.add_argument("--compare", default="", help="Optional original/before image path for side-by-side 1:1 Before|After crops.")
     p_insp.set_defaults(func=cmd_inspect)
 
-    p_sheet = sub.add_parser("sheet", help="Create contact sheets, comparisons (strip/grid), 10%% crop grids, or level guides.")
+    p_sheet = sub.add_parser("sheet", help="Create contact sheets, comparisons (strip/grid), 10%% crop grids, or near-horizontal level guides.")
     p_sheet.add_argument("inputs", nargs="+", help="Image/RAW file(s) or directory.")
     p_sheet.add_argument("--out", required=True, help="Output JPEG path.")
     p_sheet.add_argument("--mode", choices=["contact", "compare", "grid", "level"], default="contact")
@@ -1212,8 +1166,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sheet.add_argument("--labels", default="", help="Comma-separated labels for compare mode.")
     p_sheet.set_defaults(func=cmd_sheet)
 
-    p_del = sub.add_parser("deliver", help="Export color-managed sRGB, GPS-stripped delivery copies.")
-    p_del.add_argument("inputs", nargs="+", help="Image/RAW file(s) or directory.")
+    p_del = sub.add_parser("deliver", help="Export color-managed sRGB, GPS-stripped delivery copies from rendered images.")
+    p_del.add_argument("inputs", nargs="+", help="Rendered image file(s) or directory (RAW files are refused).")
     p_del.add_argument("--out", required=True, help="Output directory for delivery files.")
     p_del.add_argument("--max-size", type=int, default=2048, help="Longest edge in px (0 keeps original size, default: 2048).")
     p_del.add_argument("--format", choices=["jpg", "png", "webp"], default="jpg", help="Output format (default: jpg).")

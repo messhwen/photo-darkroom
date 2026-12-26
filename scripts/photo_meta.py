@@ -23,11 +23,22 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
-TIFF_RAW_EXTS = {".nef", ".arw", ".cr2", ".dng", ".orf", ".pef", ".srw", ".iiq"}
-OTHER_RAW_EXTS = {".cr3", ".raf", ".rw2"}
-RAW_EXTS = TIFF_RAW_EXTS | OTHER_RAW_EXTS
-IMG_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
-ALL_EXTS = RAW_EXTS | IMG_EXTS
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from _raw_common import (  # noqa: E402
+    ALL_EXTS,
+    IMG_EXTS,
+    OTHER_RAW_EXTS,
+    RAW_EXTS,
+    TIFF_RAW_EXTS,
+    clean_str,
+    format_shutter,
+    read_tiff_ifd,
+    safe_float,
+    safe_int,
+)
 
 NS = {
     "x": "adobe:ns:meta/",
@@ -59,97 +70,6 @@ TIER_MAP = {
 # Pure-stdlib TIFF / JPEG EXIF parser
 # ---------------------------------------------------------------------------
 
-def _safe_float(val: object) -> float | None:
-    if val is None:
-        return None
-    if isinstance(val, (list, tuple)):
-        if not val:
-            return None
-        val = val[0]
-    try:
-        out = float(val)
-        return out
-    except (TypeError, ValueError, ZeroDivisionError):
-        return None
-
-
-def _safe_int(val: object) -> int | None:
-    if val is None:
-        return None
-    if isinstance(val, (list, tuple)):
-        for item in val:
-            try:
-                iv = int(item)
-                if iv != 0:
-                    return iv
-            except (TypeError, ValueError):
-                continue
-        return None
-    try:
-        return int(val)
-    except (TypeError, ValueError):
-        return None
-
-
-def _clean_str(val: object) -> str | None:
-    if val is None:
-        return None
-    if isinstance(val, (bytes, bytearray)):
-        text = bytes(val).split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
-    else:
-        text = str(val).replace("\x00", "").strip()
-    return text or None
-
-
-def _read_tiff_ifd(data: bytes, offset: int, endian: str) -> dict[int, object]:
-    if offset <= 0 or offset + 2 > len(data):
-        return {}
-    count = struct.unpack_from(endian + "H", data, offset)[0]
-    entries: dict[int, object] = {}
-    type_sizes = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
-    pos = offset + 2
-    for _ in range(count):
-        if pos + 12 > len(data):
-            break
-        tag, kind, num = struct.unpack_from(endian + "HHI", data, pos)
-        size = type_sizes.get(kind, 0)
-        total = size * num
-        if total > 0 and num < 65536:
-            if total <= 4:
-                val_pos = pos + 8
-            else:
-                val_pos = struct.unpack_from(endian + "I", data, pos + 8)[0]
-            if 0 <= val_pos and val_pos + total <= len(data):
-                raw = data[val_pos:val_pos + total]
-                if kind == 2:
-                    entries[tag] = _clean_str(raw)
-                elif kind == 3:
-                    vals = struct.unpack(endian + f"{num}H", raw)
-                    entries[tag] = vals[0] if num == 1 else list(vals)
-                elif kind == 4:
-                    vals = struct.unpack(endian + f"{num}I", raw)
-                    entries[tag] = vals[0] if num == 1 else list(vals)
-                elif kind == 5:
-                    out = []
-                    for i in range(num):
-                        n, d = struct.unpack_from(endian + "II", raw, i * 8)
-                        out.append((n / d) if d else None)
-                    entries[tag] = out[0] if num == 1 else out
-                elif kind == 10:
-                    out = []
-                    for i in range(num):
-                        n, d = struct.unpack_from(endian + "ii", raw, i * 8)
-                        out.append((n / d) if d else None)
-                    entries[tag] = out[0] if num == 1 else out
-                elif kind == 9:
-                    vals = struct.unpack(endian + f"{num}i", raw)
-                    entries[tag] = vals[0] if num == 1 else list(vals)
-                else:
-                    entries[tag] = raw
-        pos += 12
-    return entries
-
-
 def _parse_tiff_exif(data: bytes) -> dict[str, object]:
     if len(data) < 8 or data[:2] not in (b"II", b"MM"):
         return {}
@@ -158,22 +78,22 @@ def _parse_tiff_exif(data: bytes) -> dict[str, object]:
     if magic != 42:
         return {}
     first_ifd = struct.unpack_from(endian + "I", data, 4)[0]
-    ifd0 = _read_tiff_ifd(data, first_ifd, endian)
+    ifd0, _ = read_tiff_ifd(data, first_ifd, endian)
     exif_ifd: dict[int, object] = {}
-    exif_off = _safe_int(ifd0.get(34665))
+    exif_off = safe_int(ifd0.get(34665))
     if exif_off and exif_off > 0:
-        exif_ifd = _read_tiff_ifd(data, exif_off, endian)
+        exif_ifd, _ = read_tiff_ifd(data, exif_off, endian)
 
-    dt_str = _clean_str(exif_ifd.get(36867)) or _clean_str(ifd0.get(306))
-    shutter = _safe_float(exif_ifd.get(33434))
-    aperture = _safe_float(exif_ifd.get(33437))
-    focal = _safe_float(exif_ifd.get(37386))
-    focal_35 = _safe_float(exif_ifd.get(41989))
-    iso = _safe_int(exif_ifd.get(34855))
-    ev_bias = _safe_float(exif_ifd.get(37380))
-    orientation = _safe_int(ifd0.get(274)) or 1
-    camera = _clean_str(ifd0.get(272))
-    lens = _clean_str(exif_ifd.get(42036))
+    dt_str = clean_str(exif_ifd.get(36867)) or clean_str(ifd0.get(306))
+    shutter = safe_float(exif_ifd.get(33434))
+    aperture = safe_float(exif_ifd.get(33437))
+    focal = safe_float(exif_ifd.get(37386))
+    focal_35 = safe_float(exif_ifd.get(41989))
+    iso = safe_int(exif_ifd.get(34855))
+    ev_bias = safe_float(exif_ifd.get(37380))
+    orientation = safe_int(ifd0.get(274)) or 1
+    camera = clean_str(ifd0.get(272))
+    lens = clean_str(exif_ifd.get(42036))
 
     return {
         "datetime": dt_str,
@@ -225,51 +145,59 @@ def _extract_jpeg_app1_tiff(path: Path) -> bytes | None:
     return None
 
 
-def _exiftool_fallback(path: Path) -> dict[str, object]:
+def _exiftool_batch(paths: list[Path], chunk_size: int = 100) -> dict[Path, dict[str, object]]:
+    """Batch-read metadata via exiftool in chunks to avoid per-file process overhead."""
     exiftool = shutil.which("exiftool")
-    if not exiftool:
+    if not exiftool or not paths:
         return {}
-    proc = subprocess.run(
-        [
-            exiftool, "-j", "-n",
-            "-DateTimeOriginal", "-Model", "-LensModel",
-            "-FocalLength", "-FocalLengthIn35mmFormat",
-            "-FNumber", "-ExposureTime", "-ISO",
-            "-ExposureCompensation", "-Orientation",
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0 or not proc.stdout.strip():
-        return {}
-    try:
-        rows = json.loads(proc.stdout)
-        if not rows:
-            return {}
-        row = rows[0]
-    except json.JSONDecodeError:
-        return {}
-    focal = _safe_float(row.get("FocalLength"))
-    focal_35 = _safe_float(row.get("FocalLengthIn35mmFormat"))
-    aperture = _safe_float(row.get("FNumber"))
-    ev_bias = _safe_float(row.get("ExposureCompensation"))
-    return {
-        "datetime": _clean_str(row.get("DateTimeOriginal")),
-        "camera": _clean_str(row.get("Model")),
-        "lens": _clean_str(row.get("LensModel")),
-        "focal_mm": round(focal, 1) if focal is not None else None,
-        "focal_35mm": round(focal_35, 1) if focal_35 is not None else None,
-        "aperture": round(aperture, 1) if aperture is not None else None,
-        "shutter_s": _safe_float(row.get("ExposureTime")),
-        "iso": _safe_int(row.get("ISO")),
-        "ev_bias": round(ev_bias, 2) if ev_bias is not None else None,
-        "orientation": _safe_int(row.get("Orientation")) or 1,
-    }
+    result: dict[Path, dict[str, object]] = {}
+    for i in range(0, len(paths), chunk_size):
+        chunk = paths[i:i + chunk_size]
+        proc = subprocess.run(
+            [
+                exiftool, "-j", "-n", "-charset", "filename=utf8",
+                "-DateTimeOriginal", "-Model", "-LensModel",
+                "-FocalLength", "-FocalLengthIn35mmFormat",
+                "-FNumber", "-ExposureTime", "-ISO",
+                "-ExposureCompensation", "-Orientation",
+                *[str(p) for p in chunk],
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if not proc.stdout.strip():
+            continue
+        try:
+            rows = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            continue
+        for row in rows:
+            src = row.get("SourceFile")
+            if not src:
+                continue
+            focal = safe_float(row.get("FocalLength"))
+            focal_35 = safe_float(row.get("FocalLengthIn35mmFormat"))
+            aperture = safe_float(row.get("FNumber"))
+            ev_bias = safe_float(row.get("ExposureCompensation"))
+            result[Path(src).resolve()] = {
+                "datetime": clean_str(row.get("DateTimeOriginal")),
+                "camera": clean_str(row.get("Model")),
+                "lens": clean_str(row.get("LensModel")),
+                "focal_mm": round(focal, 1) if focal is not None else None,
+                "focal_35mm": round(focal_35, 1) if focal_35 is not None else None,
+                "aperture": round(aperture, 1) if aperture is not None else None,
+                "shutter_s": safe_float(row.get("ExposureTime")),
+                "iso": safe_int(row.get("ISO")),
+                "ev_bias": round(ev_bias, 2) if ev_bias is not None else None,
+                "orientation": safe_int(row.get("Orientation")) or 1,
+            }
+    return result
 
 
-def _read_metadata(path: Path) -> dict[str, object]:
+def _read_metadata(path: Path, exiftool_cache: dict[Path, dict[str, object]] | None = None) -> dict[str, object]:
     ext = path.suffix.lower()
     if ext in TIFF_RAW_EXTS:
         try:
@@ -286,16 +214,10 @@ def _read_metadata(path: Path) -> dict[str, object]:
         tiff_bytes = _extract_jpeg_app1_tiff(path)
         return _parse_tiff_exif(tiff_bytes) if tiff_bytes else {}
     if ext in OTHER_RAW_EXTS:
-        return _exiftool_fallback(path)
+        if exiftool_cache is not None:
+            return exiftool_cache.get(path.resolve(), {})
+        return _exiftool_batch([path]).get(path.resolve(), {})
     return {}
-
-
-def _format_shutter(shutter_s: float | None) -> str | None:
-    if shutter_s is None or shutter_s <= 0:
-        return None
-    if shutter_s < 0.5:
-        return f"1/{round(1.0 / shutter_s)}s"
-    return f"{shutter_s:g}s"
 
 
 def _parse_exif_dt(dt_str: str | None) -> datetime | None:
@@ -360,17 +282,20 @@ def cmd_scan(args: argparse.Namespace) -> int:
     stem_kinds: dict[str, set[str]] = {}
     dt_by_stem: dict[str, datetime] = {}
 
+    other_raws = [p for p in paths if p.suffix.lower() in OTHER_RAW_EXTS]
+    exiftool_cache = _exiftool_batch(other_raws) if other_raws else {}
+
     for p in paths:
         ext = p.suffix.lower()
         kind = "raw" if ext in RAW_EXTS else "image"
-        meta = _read_metadata(p)
+        meta = _read_metadata(p, exiftool_cache)
         dt_str = meta.get("datetime") if isinstance(meta.get("datetime"), str) else None
         dt_obj = _parse_exif_dt(dt_str)
-        focal = _safe_float(meta.get("focal_mm"))
-        focal_35 = _safe_float(meta.get("focal_35mm"))
-        shutter_s = _safe_float(meta.get("shutter_s"))
-        iso = _safe_int(meta.get("iso"))
-        ev_bias = _safe_float(meta.get("ev_bias"))
+        focal = safe_float(meta.get("focal_mm"))
+        focal_35 = safe_float(meta.get("focal_35mm"))
+        shutter_s = safe_float(meta.get("shutter_s"))
+        iso = safe_int(meta.get("iso"))
+        ev_bias = safe_float(meta.get("ev_bias"))
 
         flags: list[str] = []
         eff_focal = max(focal_35 or focal or 50.0, 30.0)
@@ -401,7 +326,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             "focal_35mm": focal_35,
             "aperture": meta.get("aperture"),
             "shutter_s": round(shutter_s, 6) if shutter_s is not None else None,
-            "shutter_str": _format_shutter(shutter_s),
+            "shutter_str": format_shutter(shutter_s),
             "iso": iso,
             "ev_bias": ev_bias,
             "orientation": meta.get("orientation", 1),
@@ -776,6 +701,11 @@ def _collect_xmp_updates(args: argparse.Namespace) -> tuple[dict[str, str], bool
         updates[f"{{{NS['crs']}}}HasCrop"] = "True"
         updates[f"{{{NS['crs']}}}CropConstrainToWarp"] = "0"
         has_crs = True
+    elif args.angle is not None and abs(args.angle) > 1e-6:
+        # Straightening in ACR/Lightroom requires HasCrop=True; constrain to warp avoids black corners.
+        updates[f"{{{NS['crs']}}}HasCrop"] = "True"
+        updates[f"{{{NS['crs']}}}CropConstrainToWarp"] = "1"
+        has_crs = True
 
     if args.set:
         for item in args.set:
@@ -809,6 +739,18 @@ def _version_tuple(ver: str | None) -> tuple[int, ...]:
     return tuple(out) if out else (0,)
 
 
+def _register_existing_namespaces(xmp_path: Path) -> None:
+    """Preserve all existing namespace prefixes (tiff, exif, photoshop, etc.) on rewrite."""
+    try:
+        for _event, (prefix, uri) in ET.iterparse(xmp_path, events=("start-ns",)):
+            if prefix and uri:
+                ET.register_namespace(prefix, uri)
+    except ET.ParseError:
+        pass
+    for pref, uri in NS.items():
+        ET.register_namespace(pref, uri)
+
+
 def cmd_xmp_write(args: argparse.Namespace) -> int:
     updates, has_crs = _collect_xmp_updates(args)
     if not updates:
@@ -821,7 +763,11 @@ def cmd_xmp_write(args: argparse.Namespace) -> int:
         existed = xmp_path.exists()
 
         if existed:
-            tree = ET.parse(xmp_path)
+            _register_existing_namespaces(xmp_path)
+            try:
+                tree = ET.parse(xmp_path)
+            except ET.ParseError as exc:
+                sys.exit(f"[ERROR] Failed to parse existing XMP {xmp_path}: {exc}")
             root = tree.getroot()
             desc = root.find(f".//{{{NS['rdf']}}}Description")
             if desc is None:
@@ -841,6 +787,18 @@ def cmd_xmp_write(args: argparse.Namespace) -> int:
                     short = f"{pref}:{attr[len(uri) + 2:]}"
                     break
             applied[short] = val
+
+        if args.angle is not None and abs(args.angle) > 1e-6 and args.crop is None:
+            default_bounds = (
+                ("CropLeft", "0"),
+                ("CropTop", "0"),
+                ("CropRight", "1"),
+                ("CropBottom", "1"),
+            )
+            if not any(f"{{{NS['crs']}}}{k}" in desc.attrib for k, _ in default_bounds):
+                for k, v in default_bounds:
+                    desc.set(f"{{{NS['crs']}}}{k}", v)
+                    applied[f"crs:{k}"] = v
 
         if has_crs:
             ver_attr = f"{{{NS['crs']}}}Version"
