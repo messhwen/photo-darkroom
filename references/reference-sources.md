@@ -1,96 +1,64 @@
-# Visual Reference Sources & Look Alignment
+# Visual Reference & Look Alignment
 
-Use this guide during Stage 2a to find authentic, high-craft visual references
-before touching any editing sliders.
+Use during Stage 2a when the visual direction is not yet settled.
 
-## 1. Matching Strategy (Before Searching)
+## 1. Two Ways to Align
 
-1. **Respect the photo's real light**: Identify light direction, softness,
-   weather, time of day, and scene palette first. Never pitch a golden-hour
-   reference for flat overcast fog unless the user explicitly asks for heavy
-   mood transformation.
-2. **Query real craft, not generic wallpaper**: Use targeted `site:` searches
-   against the curated archives below. Avoid Pinterest login walls, watermarked
-   stock previews (Shutterstock, Getty previews), and unattributed AI-generated
-   images.
-3. **Cluster batches**: For multi-photo sets, group shots by shared lighting
-   and subject mood (e.g., overcast water, harsh sunlit peaks, night street)
-   and align 1 reference set per cluster.
-4. **Search fallback ladder (avoid repeated tool errors)**:
-   - Follow any saved `Reference search route` in `tools.md` first.
-   - Otherwise try in order: **(a)** built-in web search tool -> **(b)** local /
-     in-app browser search -> **(c)** search-engine-free open archives & JSON
-     APIs (Wikimedia Commons Featured Pictures, Met Museum API, ArtIC API,
-     Smithsonian Open Access).
-   - If a search tool consistently fails (e.g., HTTP 404 or blocked), record
-     the working fallback route in `tools.md` immediately and mention it in one
-     line so future sessions skip broken endpoints.
+Choose whichever gets the photographer to a confident decision faster:
 
-## 2. Curated Reference Directory
+- **Curated real references**: Find **2–3 genuinely distinct, real** examples
+  matching the shot's lighting physics (e.g., mix cinema, photography/film
+  stock, or classical painting where it genuinely fits the scene). Present
+  direct clickable links (plus a compact comparison collage when helpful) with
+  a brief note on tone, color split, and fit.
+- **Direct A/B preview looks**: When a fast non-destructive engine is ready,
+  render 2–3 lightweight preview grades on the user's actual photo so they can
+  judge real pixels immediately.
 
-### Cinema Stills & Color Grading
+Invite a single pick, a weighted blend (e.g., `A 60% + B 40%`), or a
+user-supplied reference. For multi-photo sets, cluster by lighting/scene and
+align once per cluster.
 
-| Site | Best For | Search Tip |
+## 2. Matching & Source Hygiene
+
+- **Respect real light first**: Match light direction, softness, weather, and
+  dynamic range. Do not pitch golden-hour warmth for overcast fog unless heavy
+  mood transformation is requested.
+- **Avoid junk sources**: Skip Pinterest login walls, watermarked stock
+  previews, and unattributed AI-generated images.
+- **Direct curated reference directory** (query these URLs directly via `site:` or open APIs instead of broad web searches):
+
+| Category | Site & Direct URL | Best For & Quick Access |
 | :--- | :--- | :--- |
-| `film-grab.com` | Master cinema frames, director/DP color scripts, organic film palettes | `site:film-grab.com <film or mood>` (free, no login, clean full frames) |
-| `shot.cafe` | Granular lighting/weather/practical-light tags + RGB parade color analysis | Search by lighting condition (`overcast`, `tungsten`, `blue hour`, `mist`) |
-| `screenmusings.org` | Clean, high-impact cinematic color & composition stills | `site:screenmusings.org <film or color>` |
-| `flim.ai` | Searching cinema/commercial frames by palette, emotion, or framing | Useful when looking for a specific color mood *(may occasionally prompt login; prefer `film-grab.com` / `shot.cafe` first)* |
+| **Photography** | [Magnum Photos](https://www.magnumphotos.com/) | Documentary, street, humanist color & B&W (`site:magnumphotos.com <theme>`) |
+| **Photography** | [LFI Gallery](https://lfi-online.de/en/gallery) | Curated Leica gallery: minimalist B&W, street, atmospheric landscape |
+| **Photography** | [LensCulture](https://www.lensculture.com/) | Contemporary editorial, portrait & natural skin-tone references |
+| **Photography** | [1x](https://1x.com/) | High-bar fine-art landscape, wildlife & natural-light separation |
+| **Photography** | [Wikimedia Featured Pictures](https://commons.wikimedia.org/wiki/Commons:Featured_pictures) | High-res CC landscape, wildlife & architecture (works without search API) |
+| **Film Stocks** | [Lomography Films](https://www.lomography.com/films) | Real sample photos by stock (Portra, Vision3, Kodachrome, Velvia, Tri-X) |
+| **Film Stocks** | [Filmtypes](https://www.filmtypes.com/) | Analog film stock database with real color & grain comparison samples |
+| **Cinema** | [FilmGrab](https://film-grab.com/) | Free, login-free full cinema stills by film, director, or DP color script |
+| **Cinema** | [Shot.cafe](https://shot.cafe/) | Cinema frames tagged by lighting/weather/practical light + RGB parade |
+| **Cinema** | [ScreenMusings](https://screenmusings.org/) | Clean high-resolution cinematic color & framing stills |
+| **Fine Art** | [The Met Collection](https://www.metmuseum.org/art/collection) | CC0 Western paintings & Song/Yuan landscapes; JSON API: `https://collectionapi.metmuseum.org/public/collection/v1/search?q=<q>&hasImages=true` |
+| **Fine Art** | [Rijksmuseum](https://www.rijksmuseum.nl/en/rijksstudio) | Dutch Golden Age chiaroscuro (Rembrandt, Vermeer) — dark-ground falloff |
+| **Fine Art** | [Art Institute of Chicago](https://www.artic.edu/collection) | Impressionist & atmospheric light; JSON API: `https://api.artic.edu/api/v1/artworks/search?q=<q>` |
+| **Fine Art** | [National Gallery of Art](https://www.nga.gov/collection/artworks.html) | 60k+ CC0 open-access artworks for classical color harmony & tonal balance |
+| **Fine Art** | [Palace Museum Digital Library](https://digicol.dpm.org.cn/) | Classic Eastern blue-green landscapes, ink mist & negative-space framing |
+- **Graceful fallback**: If web search fails or hits blocks, fall back to
+  browser search or open museum/Wikimedia archives directly (record working
+  routes in `tools.md` when helpful).
 
-### Documentary, Street, Landscape & Film Photography
+## 3. Translating a Chosen Look
 
-| Site | Best For | Search Tip |
-| :--- | :--- | :--- |
-| `magnumphotos.com` | Documentary, street, humanist color & B&W restraint | `site:magnumphotos.com <photographer or theme>` |
-| `lfi-online.de` | Curated Leica gallery: minimalist B&W, street, atmospheric landscape | Great for clean, restrained contrast and timeless color |
-| `lensculture.com` / `worldpressphoto.org` | Contemporary editorial, portrait, and visual storytelling | Useful for modern natural-skin-tone & documentary color references |
-| `1x.com` / `nationalgeographic.com` | High-bar landscape, wildlife, and natural-light color separation | Good anchor for dramatic yet physically grounded nature light *(NatGeo may occasionally show a paywall)* |
-| Fine-art landscape / wildlife portfolios | Master landscape & wildlife tonal separation, authentic seasonal color | Query photographer portfolio/print galleries (`<subject/location> fine art landscape photography prints photographer`) rather than generic travel blogs |
-| `commons.wikimedia.org` (`Commons:Featured_pictures`) | High-craft CC landscape, architecture & nature photography | Directly browsable/queryable without a web-search API |
-| `lomography.com/films` | Real-world sample photos filtered by actual film stock | Look up specific stocks (`Portra 400`, `Vision3 500T`, `Tri-X`, `Velvia`) |
+Never copy raw average RGB values. Deconstruct the chosen direction into five
+controllable levers adapted to the shot's actual light:
 
-### Fine Art & Museum Open-Access (Lighting, Color Harmony & Composition)
-
-| Site | Best For | Search Tip |
-| :--- | :--- | :--- |
-| `metmuseum.org/art/collection` | CC0 Western paintings & Song/Yuan Chinese landscapes | Ideal for classical tonal balance and Eastern ink/mist composition; open JSON API: `collectionapi.metmuseum.org/public/collection/v1/search` |
-| `americanart.si.edu` | Romantic & tonalist landscapes (Bierstadt, Kensett, Hudson River School) | Clean CC0 open-access art with direct high-res delivery URLs |
-| `rijksmuseum.nl/en/rijksstudio` | Dutch Golden Age chiaroscuro (Rembrandt, Vermeer) | Gold standard for dark-ground illumination and warm-vs-cool falloff |
-| `nga.gov` / `artic.edu` | Impressionist color harmony, atmospheric light (Turner, Monet, Hopper) | Strong for subtle color temperature shifts without oversaturation; ArtIC open JSON API: `api.artic.edu/api/v1/artworks/search` |
-| `dpm.org.cn` / `theme.npm.edu.tw` | Classic Eastern blue-green landscape & negative-space composition | Helpful for misty lakes, mountains, and quiet minimal framing |
-| `wikiart.org` | Quick lookup by painter, movement, or mood | Fast entry point when referencing a painting style or palette |
-
-## 3. Presenting Directions to the User
-
-Offer **2-4 genuinely distinct directions** (not 4 minor variations of the same
-look). Mix craft domains to fit the genre—combining **matching-light
-photography + film/cinema + (for landscape, still-life, or atmospheric work) at
-least 1 classical painting** rather than homogeneous results from a single site.
-
-- **Visual moodboard first**: Save downloaded references alongside the original
-  preview into a compact comparison collage under
-  `<workspace>/.photo-darkroom/_work/<stem>/` and show it inline (optionally
-  add a lightweight local HTML gallery when showing `>=3` verified references
-  or when requested).
-- For each option provide:
-  - **Direct clickable link** (verified accessible, matching the scene's light)
-  - **Source / Photographer / Film / Painter**
-  - **Tone & Contrast**: black/white floor, highlight roll-off, contrast hardness
-  - **Color Separation**: dominant hue restraint, shadow vs highlight temperature
-  - **Fit for This Shot**: 1 sentence on how it maps onto the user's photo
-- Explicitly invite the user to pick one direction, specify a **weighted blend**
-  (e.g., `A 60% + B 40%`), or paste their own reference.
-
-## 4. Translating the Chosen Reference into Edits
-
-Never blindly match average RGB values. Deconstruct the winning reference into
-five controllable dimensions and adapt them to the user's photo:
-
-1. **Framing & Aspect Ratio**: breathing room, visual weight, wide vs tall crop.
-2. **Tonal Distribution**: shadow density (lifted matte vs deep velvet),
-   midtone brightness, highlight roll-off.
-3. **Color Hierarchy**: 2-3 restrained dominant hues; which hues step back
-   (desaturated/shifted) so the anchor stands forward.
-4. **Shadow/Highlight Split**: cool vs warm separation across luminance zones.
-5. **Micro-Texture**: crisp modern clarity vs subtle softness, halation, or
+1. **Framing & Aspect Ratio**: breathing room, visual weight, crop proportions.
+2. **Tonal Distribution**: shadow floor (velvet vs lifted matte), midtone
+   density, highlight roll-off.
+3. **Color Hierarchy**: 2–3 restrained dominant hues; which secondary hues step
+   back so the subject leads.
+4. **Shadow/Highlight Split**: warm vs cool separation across luminance zones.
+5. **Micro-Texture**: clean modern digital vs subtle softness, halation, or
    organic grain.
